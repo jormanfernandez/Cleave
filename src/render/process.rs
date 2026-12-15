@@ -37,48 +37,25 @@ pub(super) fn command(ffmpeg: &Path) -> Command {
     cmd
 }
 
-pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bool, direct: bool) {
-    let encoder = match (hardware, plan.codec.as_str()) {
-        (true, "av1") => "av1_amf",
-        (true, "hevc") => "hevc_amf",
-        (true, _) => "h264_amf",
-        (false, "av1") => "libaom-av1",
-        (false, "hevc") => "libx265",
-        (false, _) => "libx264",
-    };
-    // The filter graph already emits the project cadence. A second CFR pass
-    // can duplicate trailing frames after overlays on variable-rate footage.
-    cmd.args(["-c:v", encoder, "-fps_mode:v", "passthrough"]);
-    if hardware {
-        cmd.args([
-            "-quality",
-            if quality { "quality" } else { "balanced" },
-            "-rc",
-            "vbr_peak",
-        ]);
-    } else if plan.codec == "av1" {
-        cmd.args([
-            "-cpu-used",
-            if quality { "5" } else { "7" },
-            "-row-mt",
-            "1",
-            "-threads",
-            "8",
-        ]);
-        if plan.width >= 1280 && plan.height >= 720 {
-            cmd.args(["-tiles", "2x2"]);
-        }
-    } else {
-        cmd.args(["-preset", if quality { "medium" } else { "fast" }]);
-        if plan.codec == "hevc" {
-            cmd.args(["-x265-params", "log-level=error"]);
-        }
+pub(super) fn encode(
+    cmd: &mut Command,
+    plan: &Plan,
+    driver: super::adapters::Driver,
+    quality: bool,
+    direct: bool,
+) {
+    driver.encode(cmd, &plan.codec, quality, direct);
+    // A second CFR pass can duplicate trailing frames after overlays.
+    cmd.args(["-fps_mode:v", "passthrough"]);
+    if driver == super::adapters::Driver::Cpu
+        && plan.codec == "av1"
+        && plan.width >= 1280
+        && plan.height >= 720
+    {
+        cmd.args(["-tiles", "2x2"]);
     }
     if plan.codec == "hevc" {
         cmd.args(["-tag:v", "hvc1"]);
-    }
-    if !direct {
-        cmd.args(["-pix_fmt", "yuv420p"]);
     }
     cmd.args([
         "-b:v",

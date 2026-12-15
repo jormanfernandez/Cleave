@@ -25,6 +25,7 @@ pub struct Studio {
     media_dir: PathBuf,
     registry: Mutex<projects::Registry>,
     pub cache: media::Cache,
+    encoders: render::Encoders,
     job: Mutex<Job>,
     cancelled: AtomicBool,
 }
@@ -43,6 +44,7 @@ impl Studio {
         let home = root.parent().context("Carpeta de proyectos inválida")?;
         fs::create_dir_all(&root)?;
         Ok(Self {
+            encoders: render::Encoders::new(&bin.join("ffmpeg.exe")),
             bin,
             cache: media::Cache::new(home)?,
             media_dir: home.join("Medios"),
@@ -90,6 +92,7 @@ impl Studio {
     fn start(self: &Arc<Self>, mut req: Export) -> Result<Value> {
         ensure!(!self.busy(), "Ya hay una exportación activa");
         self.authorize(&mut req.project)?;
+        render::validate_encoder(&self.encoders, &req)?;
         let Some(out) = pick_destination(&req.project.name) else {
             return Ok(Value::Null);
         };
@@ -119,15 +122,9 @@ impl Studio {
         Ok(json!(*status))
     }
     fn encode(&self, req: &Export, out: &Path) -> Result<String> {
-        render::render(
-            &self.bin.join("ffmpeg.exe"),
-            req,
-            out,
-            &self.cancelled,
-            |v| {
-                self.job.lock().unwrap().progress = v.clamp(0., 1.);
-            },
-        )
+        render::render(&self.encoders, req, out, &self.cancelled, |v| {
+            self.job.lock().unwrap().progress = v.clamp(0., 1.);
+        })
     }
     pub fn api(self: &Arc<Self>, path: &str, body: &[u8]) -> Result<Value> {
         match path {
@@ -164,7 +161,7 @@ impl Studio {
             "estimate" => {
                 let mut req: Export = serde_json::from_slice(body)?;
                 self.authorize(&mut req.project)?;
-                render::estimate(&req.project, &req.preset)
+                render::estimate(&self.encoders, &req.project, &req.preset)
             }
             "export" => self.start(serde_json::from_slice(body)?),
             "job" => Ok(json!(*self.job.lock().unwrap())),

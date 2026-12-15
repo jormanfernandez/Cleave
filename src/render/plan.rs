@@ -1,3 +1,4 @@
+use super::adapters::Driver;
 use crate::model::{Asset, Export, Preset, Project};
 use anyhow::{bail, ensure, Result};
 use serde::Serialize;
@@ -15,14 +16,13 @@ pub(super) struct Plan {
     pub fps: f64,
     #[serde(skip)]
     pub frames: u64,
+    #[serde(skip)]
+    pub driver: Option<Driver>,
 }
 
 impl Plan {
     pub fn new(project: &Project, preset: &Preset) -> Result<Self> {
-        ensure!(
-            matches!(preset.encoder.as_str(), "auto" | "amd" | "cpu"),
-            "Motor de exportación inválido"
-        );
+        let driver = Driver::selection(&preset.encoder)?;
         let video = project.assets.iter().find(|a| a.kind == "video");
         let source = video.or_else(|| project.assets.iter().find(|a| a.kind == "image"));
         let (width, height) = dimensions(source, project.ratio, preset.resolution)?;
@@ -72,6 +72,7 @@ impl Plan {
             bytes,
             fps,
             frames,
+            driver,
         })
     }
 

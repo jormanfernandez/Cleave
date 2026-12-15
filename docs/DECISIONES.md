@@ -44,3 +44,9 @@ La vista previa de color y desenfoque usa filtros del navegador. El resultado de
 - Se separan los archivos de proyecto y los medios permanentes de las vistas previas regenerables. La cuota es por sesión y la limpieza automática respeta el bloqueo de otras ventanas. Los diagnósticos guardan únicamente hora, versión y tipo de fallo.
 - Las aperturas y guardados se coordinan entre la interfaz y el motor. Si dos ventanas editan la misma revisión, la segunda conserva sus cambios en una copia. Los selectores nativos de archivos se muestran al frente mientras están abiertos.
 - La [auditoría de la versión 0.3](AUDITORIA-0.3.md) detalla las pruebas, los límites de la revisión y las mediciones en el equipo de referencia.
+
+## Versión 0.4 · Selección de GPU
+
+- Windows enumera los adaptadores físicos por preferencia de rendimiento. Cleave identifica al fabricante por su ID de proveedor y prueba la codificación con FFmpeg para cada códec solicitado. El resultado se conserva durante la sesión. Si falla la consulta a Windows, se prueban los tres fabricantes.
+- Cada adaptador define cómo decodificar, escalar y codificar. En modo automático, un fallo de aceleración puede llevar a repetir la exportación con otro motor. Si hay varios segmentos, se reinician juntos para mantener el formato. Elegir un fabricante manualmente permite cambiar la decodificación a CPU y conserva el codificador seleccionado.
+- En Windows 11 con la RX 9070 XT se verificaron AV1, H.264 y HEVC. En cortes de tres segundos de una grabación 4K60, FFprobe confirmó 180 cuadros y audio AAC estéreo de la misma duración. También se probó H.264 por CPU. La [prueba de GPU](GUIA.md#probar-una-gpu-nueva) queda disponible para validar NVIDIA e Intel en equipos compatibles. Hasta entonces, esos adaptadores son experimentales.

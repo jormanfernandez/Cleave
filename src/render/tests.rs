@@ -24,13 +24,13 @@ pub(super) fn sample() -> Export {
 #[test]
 fn balanced_uses_source_bitrate_and_mixed_audio() {
     let mut req = sample();
-    let plan = estimate(&req.project, &req.preset).unwrap();
-    assert_eq!(plan["bytes"], 30_192_000);
-    assert_eq!(plan["codec"], "av1");
-    assert_eq!(plan["fps"], 60.);
+    let plan = Plan::new(&req.project, &req.preset).unwrap();
+    assert_eq!(plan.bytes, 30_192_000);
+    assert_eq!(plan.codec, "av1");
+    assert_eq!(plan.fps, 60.);
     req.preset.mode = "small".into();
     assert_eq!(
-        estimate(&req.project, &req.preset).unwrap()["bitrate"],
+        Plan::new(&req.project, &req.preset).unwrap().bitrate,
         18_000_000
     );
 }
@@ -64,7 +64,7 @@ fn direct_rendering_requires_compatible_source_and_preserves_quality_mode() {
             ffmpeg: Path::new("ffmpeg.exe"),
             cancelled: &AtomicBool::new(false),
         };
-        worker.direct_filters()
+        worker.direct_filters(Driver::Amd)
     };
     assert!(direct(&req).is_none());
     req.project.assets[0].direct_compatible = true;
@@ -192,7 +192,13 @@ fn portrait_with_overlays_ends_on_the_same_frame_as_audio() -> Result<()> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     req.titles
         .insert("title".into(), STANDARD.encode(png.stdout));
-    render(bin, &req, &output, &AtomicBool::new(false), |_| {})?;
+    render(
+        &Encoders::new(bin),
+        &req,
+        &output,
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
     let probe = Command::new("bin/ffprobe.exe")
         .args(["-v", "error", "-show_streams", "-of", "json"])
         .arg(output)
@@ -209,13 +215,13 @@ fn portrait_with_overlays_ends_on_the_same_frame_as_audio() -> Result<()> {
 fn rejects_invalid_sizes_gains_and_encoder_arguments() {
     let mut req = sample();
     req.preset.encoder = "other".into();
-    assert!(estimate(&req.project, &req.preset).is_err());
+    assert!(Plan::new(&req.project, &req.preset).is_err());
     req.preset.encoder = "auto".into();
     req.project.ratio = 1e10;
-    assert!(estimate(&req.project, &req.preset).is_err());
+    assert!(Plan::new(&req.project, &req.preset).is_err());
     req.project.ratio = 0.;
     req.project.clips[0].gain = -1.;
-    assert!(estimate(&req.project, &req.preset).is_err());
+    assert!(Plan::new(&req.project, &req.preset).is_err());
 }
 
 #[test]
@@ -224,7 +230,15 @@ fn cancellation_and_existing_destinations_do_not_write_anything() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.mp4");
     let stop = AtomicBool::new(true);
-    let export = || render(Path::new("unused"), &req, &path, &stop, |_| {});
+    let export = || {
+        render(
+            &Encoders::new(Path::new("unused")),
+            &req,
+            &path,
+            &stop,
+            |_| {},
+        )
+    };
     assert!(export().unwrap_err().to_string().contains("cancelada"));
     assert!(!path.exists());
     fs::write(&path, b"original").unwrap();
@@ -245,9 +259,13 @@ fn cancelling_during_encoding_removes_partial_output() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let out = dir.path().join("cancel.mp4");
     let stop = AtomicBool::new(false);
-    let result = render(Path::new("bin/ffmpeg.exe"), &req, &out, &stop, |_| {
-        stop.store(true, Ordering::Relaxed)
-    });
+    let result = render(
+        &Encoders::new(Path::new("bin/ffmpeg.exe")),
+        &req,
+        &out,
+        &stop,
+        |_| stop.store(true, Ordering::Relaxed),
+    );
     assert!(result.unwrap_err().to_string().contains("cancelada"));
     assert_eq!(fs::read_dir(dir.path())?.count(), 0);
     Ok(())
@@ -301,7 +319,13 @@ fn intact_video_packets_are_preserved_when_audio_is_muted() -> Result<()> {
     asset.fps = 30.;
     asset.duration = 1.;
     req.project.clips[0].duration = 1.;
-    render(ffmpeg, &req, &output, &AtomicBool::new(false), |_| {})?;
+    render(
+        &Encoders::new(ffmpeg),
+        &req,
+        &output,
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
     assert_eq!(video_digest(&media)?, video_digest(&output)?);
     Ok(())
 }
@@ -356,7 +380,13 @@ fn multisegment_mp4_keeps_exact_frames_and_one_stereo_mix() -> Result<()> {
             p.clips.push(clip.clone());
         }
     }
-    render(ffmpeg, &req, &output, &AtomicBool::new(false), |_| {})?;
+    render(
+        &Encoders::new(ffmpeg),
+        &req,
+        &output,
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
     let probe = Command::new("bin/ffprobe.exe")
         .args(["-v", "error", "-show_streams", "-of", "json"])
         .arg(output)

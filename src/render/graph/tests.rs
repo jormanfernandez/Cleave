@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::{render, tests::sample};
+use crate::render::{render, tests::sample, Encoders};
 use std::sync::atomic::AtomicBool;
 
 const FFMPEG: &str = "bin/ffmpeg.exe";
@@ -14,9 +14,45 @@ fn composed(req: &Export, temp: &Path, direct: Option<&str>) -> Result<Command> 
         &plan,
         0..plan.frames,
         temp,
-        direct.map_or(VideoPath::Compose { accelerate: false }, VideoPath::Direct),
+        direct.map_or(VideoPath::Compose(None), |s| {
+            VideoPath::Direct(Driver::Amd, s)
+        }),
     )?;
     Ok(cmd)
+}
+
+#[test]
+fn experimental_paths_use_their_own_device_and_scaler() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sample.mp4");
+    fs::write(&path, b"data")?;
+    let mut req = sample();
+    req.project.assets[0].path = path.to_string_lossy().into_owned();
+    req.preset.resolution = 1080;
+    let plan = Plan::new(&req.project, &req.preset)?;
+    for (driver, device, scale) in [
+        (Driver::Nvidia, "cuda", "scale_cuda"),
+        (Driver::Intel, "qsv", "scale_qsv"),
+    ] {
+        let filter = driver.scale(plan.width, plan.height).unwrap();
+        let mut cmd = Command::new(FFMPEG);
+        compose(
+            &mut cmd,
+            &req,
+            &plan,
+            0..plan.frames,
+            dir.path(),
+            VideoPath::Direct(driver, &filter),
+        )?;
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        assert!(args
+            .windows(4)
+            .any(|a| a == ["-hwaccel", device, "-hwaccel_output_format", device]));
+        let graph = fs::read_to_string(dir.path().join("graph.txt"))?;
+        assert!(graph.contains(&format!("{scale}=w=1920:h=1080")));
+        assert!(!graph.contains("_amf") && !graph.contains("format=yuv420p"));
+    }
+    Ok(())
 }
 
 #[test]
@@ -33,7 +69,7 @@ fn changed_source_stops_before_encoding_or_copying() -> Result<()> {
     for encoder in ["auto", "cpu"] {
         req.preset.encoder = encoder.into();
         let error = render(
-            Path::new("unused"),
+            &Encoders::new(Path::new("unused")),
             &req,
             &output,
             &AtomicBool::new(false),
@@ -60,10 +96,12 @@ fn texture_path_keeps_hardware_frames_through_the_video_output() -> Result<()> {
         .get_args()
         .map(|a| a.to_str().unwrap())
         .collect::<Vec<_>>();
-    assert!(args.windows(6).any(|a| a
+    assert!(args.windows(8).any(|a| a
         == [
             "-hwaccel",
             "d3d11va",
+            "-hwaccel_device",
+            "cleave",
             "-hwaccel_output_format",
             "d3d11",
             "-extra_hw_frames",
@@ -201,7 +239,7 @@ fn truncated_packet_does_not_publish_a_frozen_video() -> Result<()> {
     }
     let output = dir.path().join("out.mp4");
     let error = render(
-        Path::new(FFMPEG),
+        &Encoders::new(Path::new(FFMPEG)),
         &req,
         &output,
         &AtomicBool::new(false),

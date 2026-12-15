@@ -1,14 +1,18 @@
 //! Composition and export. Only numeric values and known filters enter the graph.
 //! Media paths are passed as individual process arguments.
 
+mod adapters;
 mod graph;
 mod plan;
 mod process;
+mod retry;
 #[cfg(test)]
 mod tests;
 mod visual;
 
 use crate::model::{Export, Preset, Project};
+use adapters::Driver;
+pub use adapters::Encoders;
 use anyhow::{ensure, Context, Result};
 use plan::Plan;
 use std::{
@@ -18,8 +22,23 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub fn estimate(project: &Project, preset: &Preset) -> Result<serde_json::Value> {
-    Ok(serde_json::to_value(Plan::new(project, preset)?)?)
+pub fn estimate(
+    encoders: &Encoders,
+    project: &Project,
+    preset: &Preset,
+) -> Result<serde_json::Value> {
+    let plan = Plan::new(project, preset)?;
+    let mut value = serde_json::to_value(&plan)?;
+    value["encoders"] = encoders.options(&plan.codec);
+    Ok(value)
+}
+
+pub fn validate_encoder(encoders: &Encoders, request: &Export) -> Result<()> {
+    let plan = Plan::new(&request.project, &request.preset)?;
+    if plan.driver.is_some() {
+        encoders.candidates(&plan.codec, plan.driver)?;
+    }
+    Ok(())
 }
 
 fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str> {
@@ -36,7 +55,7 @@ fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str>
 }
 
 pub fn render(
-    ffmpeg: &Path,
+    encoders: &Encoders,
     request: &Export,
     output: &Path,
     cancelled: &AtomicBool,
@@ -48,29 +67,29 @@ pub fn render(
         "Agregá al menos un clip a la línea de tiempo"
     );
     ensure!(!output.exists(), "Ya existe un archivo en el destino");
+    ensure!(!cancelled.load(Ordering::Relaxed), "Exportación cancelada");
     let parent = output.parent().context("Destino inválido")?;
     let temp = tempfile::Builder::new()
         .prefix("cleave-")
         .tempdir_in(parent)?;
     let stage = tempfile::NamedTempFile::new_in(temp.path())?;
     let render = Render {
-        ffmpeg,
+        ffmpeg: &encoders.ffmpeg,
         request,
         plan,
         temp: temp.path(),
         output: stage.path(),
         cancelled,
     };
-    let hardware = request.preset.encoder != "cpu";
-    let engine = render.run(hardware, &progress).or_else(|error| {
-        let amf_failure = error.to_string().to_lowercase().contains("amf");
-        if request.preset.encoder != "auto" || !amf_failure || cancelled.load(Ordering::Relaxed) {
-            return Err(error);
-        }
-        render
-            .run(false, &progress)
-            .context("Fallaron el codificador AMD y la alternativa por CPU")
-    })?;
+    let ranges = render.ranges()?;
+    let engine = if ranges.len() == 1 && render.plan.can_copy(request) {
+        render.run(&ranges, Driver::Cpu, true, &progress)?
+    } else {
+        let candidates = encoders.candidates(&render.plan.codec, render.plan.driver)?;
+        retry::drivers(&candidates, cancelled, |driver| {
+            render.run(&ranges, driver, false, &progress)
+        })?
+    };
     ensure!(!cancelled.load(Ordering::Relaxed), "Exportación cancelada");
     ensure!(
         stage.as_file().metadata()?.len() > 0,
@@ -100,19 +119,23 @@ struct Render<'a> {
 }
 
 impl Render<'_> {
-    fn run(&self, hardware: bool, progress: &impl Fn(f64)) -> Result<&'static str> {
-        let ranges = self.ranges()?;
+    fn run(
+        &self,
+        ranges: &[Range<u64>],
+        driver: Driver,
+        copy: bool,
+        progress: &impl Fn(f64),
+    ) -> Result<&'static str> {
         let multiple = ranges.len() > 1;
-        let copy = !multiple && self.plan.can_copy(self.request);
         let mut manifest = String::new();
         let seconds = self.plan.time(self.plan.frames);
-        let direct = if hardware && !copy && !multiple && cfg!(windows) {
-            self.direct_filters()
+        let direct = if driver != Driver::Cpu && !multiple && cfg!(windows) {
+            self.direct_filters(driver)
         } else {
             None
         };
         let mut on_gpu = false;
-        for (i, range) in ranges.into_iter().enumerate() {
+        for (i, range) in ranges.iter().enumerate() {
             ensure!(
                 !self.cancelled.load(Ordering::Relaxed),
                 "Exportación cancelada"
@@ -126,8 +149,8 @@ impl Render<'_> {
                 progress(share * (start + t.min(duration)) / seconds);
             };
             on_gpu = self.encode(
-                range,
-                hardware,
+                range.clone(),
+                driver,
                 copy,
                 direct.as_deref(),
                 multiple.then_some(&part),
@@ -141,15 +164,13 @@ impl Render<'_> {
         Ok(if copy {
             "Video sin recodificar"
         } else if on_gpu {
-            "AMD AMF · D3D11 directo"
-        } else if hardware {
-            "AMD AMF"
+            driver.direct_label()
         } else {
-            "CPU"
+            driver.label()
         })
     }
 
-    fn direct_filters(&self) -> Option<String> {
+    fn direct_filters(&self, driver: Driver) -> Option<String> {
         let p = &self.request.project;
         let mut visuals = p.clips.iter().filter(|c| {
             p.tracks
@@ -192,13 +213,13 @@ impl Render<'_> {
         if self.request.preset.mode == "quality" {
             return None;
         }
-        Some(format!("vpp_amf=w={w}:h={h}:scale_type=bicubic,setsar=1"))
+        driver.scale(w, h)
     }
 
     fn encode(
         &self,
         range: Range<u64>,
-        hardware: bool,
+        driver: Driver,
         copy: bool,
         direct: Option<&str>,
         part: Option<&Path>,
@@ -221,9 +242,9 @@ impl Render<'_> {
                 process::encode(
                     &mut cmd,
                     &self.plan,
-                    hardware,
+                    driver,
                     self.request.preset.mode == "quality",
-                    matches!(video, VideoPath::Direct(_)),
+                    matches!(video, VideoPath::Direct(..)),
                 );
             }
             process::output(&mut cmd, part.unwrap_or(self.output), part.is_some());
@@ -232,43 +253,7 @@ impl Render<'_> {
         if copy {
             return attempt(VideoPath::Copy).map(|_| false);
         }
-        let accelerate = hardware && cfg!(windows);
-        if let Some(filters) = direct {
-            match attempt(VideoPath::Direct(filters)) {
-                Ok(()) => return Ok(true),
-                Err(e) if self.cancelled.load(Ordering::Relaxed) => return Err(e),
-                Err(e) => {
-                    let message = e.to_string().to_ascii_lowercase();
-                    if ![
-                        "d3d11",
-                        "amf",
-                        "hwaccel",
-                        "hardware device",
-                        "hwframe",
-                        "device setup",
-                        "formats supported",
-                    ]
-                    .iter()
-                    .any(|k| message.contains(k))
-                    {
-                        return Err(e);
-                    }
-                }
-            }
-        }
-        attempt(VideoPath::Compose { accelerate })
-            .or_else(|error| {
-                let message = error.to_string().to_ascii_lowercase();
-                if !accelerate
-                    || !["d3d11", "hwaccel", "device setup", "hardware device"]
-                        .iter()
-                        .any(|s| message.contains(s))
-                {
-                    return Err(error);
-                }
-                attempt(VideoPath::Compose { accelerate: false })
-            })
-            .map(|_| false)
+        retry::paths(driver, direct, self.cancelled, attempt)
     }
 
     fn join(&self, manifest: String, report: impl Fn(f64)) -> Result<()> {

@@ -1,4 +1,5 @@
 use super::{
+    adapters::Driver,
     plan::{Plan, SAMPLE_RATE},
     visual,
 };
@@ -308,16 +309,11 @@ impl<'a> Graph<'a> {
         Ok(())
     }
 
-    fn apply(&self, cmd: &mut Command, temp: &Path, accelerate: bool) -> Result<()> {
+    fn apply(&self, cmd: &mut Command, temp: &Path, decoder: Option<Driver>) -> Result<()> {
         for (index, input) in self.inputs.iter().enumerate() {
             cmd.args(["-protocol_whitelist", "file"]);
-            if (accelerate || self.direct.is_some()) && self.accelerated_input == Some(index) {
-                cmd.args(["-hwaccel", "d3d11va"]);
-                if self.direct.is_some() {
-                    // D3D11VA and AMF hold surfaces concurrently. A 24-surface AV1
-                    // pool ran out during sustained 4K60. Reserve 48 on this path.
-                    cmd.args(["-hwaccel_output_format", "d3d11", "-extra_hw_frames", "34"]);
-                }
+            if let Some(driver) = decoder.filter(|_| self.accelerated_input == Some(index)) {
+                driver.decode(cmd, self.direct.is_some());
             } else {
                 cmd.args(["-threads", if self.inputs.len() > 2 { "3" } else { "0" }]);
             }
@@ -391,8 +387,8 @@ fn write_title(data: &str, width: u32, height: u32, temp: &Path, index: usize) -
 #[derive(Clone, Copy)]
 pub(super) enum VideoPath<'a> {
     Copy,
-    Direct(&'a str),
-    Compose { accelerate: bool },
+    Direct(Driver, &'a str),
+    Compose(Option<Driver>),
 }
 
 pub(super) fn compose(
@@ -404,10 +400,10 @@ pub(super) fn compose(
     video: VideoPath<'_>,
 ) -> Result<()> {
     let p = &req.project;
-    let (accelerate, direct) = match video {
-        VideoPath::Copy => (false, None),
-        VideoPath::Direct(filters) => (true, Some(filters)),
-        VideoPath::Compose { accelerate } => (accelerate, None),
+    let (decoder, direct) = match video {
+        VideoPath::Copy => (None, None),
+        VideoPath::Direct(driver, filters) => (Some(driver), Some(filters)),
+        VideoPath::Compose(driver) => (driver, None),
     };
     let mut graph = Graph {
         direct,
@@ -450,5 +446,5 @@ pub(super) fn compose(
         }
     }
     graph.finish(plan, range, p.master)?;
-    graph.apply(cmd, temp, accelerate)
+    graph.apply(cmd, temp, decoder)
 }

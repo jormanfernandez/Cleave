@@ -131,8 +131,49 @@ try {
   await saved()
   assert.deepEqual((await saves()).at(-1).markers, [0])
   assert.equal(await node.evaluate((el) => el.isConnected), true)
+  await node.dispose()
+
+  const capabilities = (codec, preferred) => ({
+    width: 1920, height: 1080, codec, bytes: 1000000, bitrate: 2000000, fps: 60,
+    encoders: {
+      preferred,
+      hardware: [
+        { id: 'amd', label: 'AMD AMF', available: false, experimental: false },
+        { id: 'nvidia', label: 'NVIDIA NVENC', available: preferred === 'nvidia', experimental: true },
+        { id: 'intel', label: 'Intel Quick Sync', available: preferred === 'intel', experimental: true },
+      ],
+    },
+  })
+  async function finishEstimate(codec, preferred) {
+    await pending()
+    assert(await page.isDisabled('#saveVideo'))
+    await release(capabilities(codec, preferred))
+    await page.locator('#estimate[aria-busy="false"]').waitFor({ state: 'attached' })
+  }
+  async function choose(id, value, codec, preferred) {
+    await hold('estimate')
+    await page.selectOption(id, value)
+    await finishEstimate(codec, preferred)
+  }
+  await hold('estimate')
+  await page.click('#export')
+  await finishEstimate('h264', 'nvidia')
+  assert.match(await page.innerText('#encoderHint'), /NVIDIA NVENC es experimental/)
+  assert(await page.isDisabled('#encoder option[value="amd"]'))
+  await choose('#encoder', 'nvidia', 'h264', 'nvidia')
+  await choose('#codec', 'av1', 'av1', 'intel')
+  assert.equal(await page.inputValue('#encoder'), 'nvidia')
+  assert(await page.isDisabled('#saveVideo'))
+  assert.match(await page.innerText('#encoderHint'), /no está disponible para AV1/)
+  await choose('#encoder', 'intel', 'av1', 'intel')
+  assert(await page.isEnabled('#saveVideo'))
+  assert.match(await page.innerText('#encoderHint'), /Intel Quick Sync es experimental/)
+  await choose('#encoder', 'auto', 'av1', 'cpu')
+  assert.match(await page.innerText('#encoderHint'), /CPU/)
+  assert(await page.isEnabled('#saveVideo'))
+  await page.click('#back')
   assert.deepEqual(errors, [])
-  console.log('OK · Apertura, cancelación, edición, conflicto de guardado y marcadores')
+  console.log('OK · Apertura, cancelación, edición, guardado, marcadores y selección de GPU')
 } finally {
   await browser.close()
 }

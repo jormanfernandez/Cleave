@@ -3,7 +3,21 @@ import { $, api, bytes, clock, dialog, html, icon, input, modal, videoRate } fro
 import { titlePng } from './preview'
 import * as T from './timeline.mjs'
 
-type Estimate = { width: number; height: number; codec: string; bitrate: number; bytes: number; fps: number }
+interface Encoder {
+  id: 'amd' | 'nvidia' | 'intel'
+  label: string
+  experimental: boolean
+  available: boolean
+}
+interface Estimate {
+  width: number
+  height: number
+  codec: string
+  bitrate: number
+  bytes: number
+  fps: number
+  encoders: { preferred: Encoder['id'] | 'cpu'; hardware: Encoder[] }
+}
 let busy = false
 let current: Job | undefined
 let request = 0
@@ -74,6 +88,38 @@ function preset(): Preset {
   }
 }
 
+function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) {
+  const select = $<HTMLSelectElement>('encoder')
+  const selected = select.value
+  const best = hardware.find((e) => e.id === preferred)
+  const options = hardware.map((e) => {
+    const suffix = !e.available ? ' · no disponible' : e.experimental ? ' · experimental' : ''
+    const option = new Option(e.label + suffix, e.id)
+    option.disabled = !e.available
+    return option
+  })
+  select.replaceChildren(
+    new Option('Automática · ' + (best?.label ?? 'CPU'), 'auto'),
+    ...options,
+    new Option('CPU · Software', 'cpu'),
+  )
+  select.value = selected
+  const engine = selected === 'auto' ? best : hardware.find((e) => e.id === selected)
+  const hint = $('encoderHint')
+  const unavailable = engine && !engine.available
+  if (unavailable) {
+    hint.textContent = engine.label + ' no está disponible para ' + codec.toUpperCase() + '. Elegí otro motor.'
+  } else if (engine?.experimental) {
+    hint.textContent = engine.label + ' es experimental. Probá un fragmento corto antes de exportar todo.'
+  } else if (selected === 'auto' && !best) {
+    hint.textContent = 'Si hay que recodificar, se usará la CPU. La exportación puede tardar más.'
+  } else {
+    hint.textContent = ''
+  }
+  hint.hidden = !hint.textContent
+  return !unavailable
+}
+
 export function showExport(project: Project) {
   if (busy) return
   const resolution = T.dimensions(project).join(' × ')
@@ -83,23 +129,31 @@ export function showExport(project: Project) {
     <label class="stack">Resolución<select id="resolution"><option value="0">Origen · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
     <label class="stack">Códec<select id="codec"><option value="auto">Según el original</option><option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option></select></label>
     <label class="stack">Perfil<select id="mode"><option value="balanced">Equilibrado</option><option value="quality">Mayor calidad</option><option value="small">Menor tamaño</option></select></label>
-    <label class="stack">Codificación<select id="encoder"><option value="auto">Automática · AMD o CPU</option><option value="amd">GPU · AMD AMF</option><option value="cpu">CPU · Software</option></select></label></div>
+    <label class="stack">Codificación<select id="encoder"><option value="auto">Automática</option><option value="cpu">CPU · Software</option></select></label></div>
+    <p id="encoderHint" role="status">Comprobando los codificadores disponibles…</p>
     <div class="summary" id="estimate"></div><small>El tamaño es aproximado. La salida es SDR. Con el perfil equilibrado y la codificación automática, Cleave puede copiar el video completo sin recodificar si solo editaste el audio.</small>
     <div class="actions"><button id="back">Cancelar</button><button disabled class="primary" id="saveVideo">${icon('ArrowUpFromLine')} Guardar MP4…</button></div>`,
   )
   const update = async () => {
     const id = ++request
     button('saveVideo').disabled = true
+    $('estimate').setAttribute('aria-busy', 'true')
     try {
       const est = await api<Estimate>('estimate', { project, preset: preset(), titles: {} })
       if (id !== request || !$('estimate')) return
+      const valid = updateEncoders(est)
       $('estimate').innerHTML =
         `<div class="line"><b>${est.width} × ${est.height} · ${videoRate(est.fps)}</b><strong>≈ ${bytes(est.bytes)}</strong></div>
         <p>MP4 · ${est.codec.toUpperCase()} · ${(est.bitrate / 1e6).toFixed(2)} Mb/s · AAC estéreo</p>
         <small>Duración ${clock(T.length(project))}</small>`
-      button('saveVideo').disabled = false
+      button('saveVideo').disabled = !valid
     } catch (e) {
-      if (id === request && $('estimate')) $('estimate').textContent = String(e)
+      if (id === request && $('estimate')) {
+        $('encoderHint').hidden = true
+        $('estimate').textContent = String(e)
+      }
+    } finally {
+      if (id === request && $('estimate')) $('estimate').setAttribute('aria-busy', 'false')
     }
   }
   dialog.querySelectorAll('select').forEach((el) => (el.onchange = update))

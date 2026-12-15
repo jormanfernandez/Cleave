@@ -1,0 +1,98 @@
+# Guía de Cleave
+
+[Inicio y atajos](../README.md) · [Decisiones técnicas](DECISIONES.md) · [Prueba de estabilidad con AV1 4K60](ESTABILIDAD-0.3.md)
+
+## Primer montaje
+
+1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Hacé clic en el nombre de la barra superior para cambiarlo.
+2. Elegí **Importar archivos**. El primer medio entra en la línea de tiempo si está vacía. Podés arrastrar el resto de la biblioteca, insertarlo donde está el cabezal o añadirlo al final.
+3. Seleccioná un clip y arrastrá sus bordes para ajustar la duración. En **Clip → Tiempo** podés escribir segundos o `hh:mm:ss.mmm`. Cambiar el inicio de origen conserva la posición del clip en el montaje.
+4. Para un video vertical, en **Clip → Recorte → Editar encuadre** elegí **9:16**, desplazá el área y aplicá el cambio. La casilla inferior permite usar esa proporción para todo el proyecto. También podés cambiar solo el lienzo en **Proyecto**, elegir **Rellenar** en cada clip y centrarlo arrastrando sobre la vista previa.
+5. Agregá texto con **T**. Editá su contenido, fondo, tamaño y color y arrastralo en el monitor. Si superponés medios, la pista de arriba se ve por delante. Los huecos quedan negros y las pistas silenciadas u ocultas no se mezclan.
+6. Usá la ganancia en cada clip de audio, el control de la pista y el volumen general en **Proyecto**. El MP4 final lleva una mezcla AAC estéreo de 48 kHz. Cada stream de audio importado tiene su propia pista. Un stream multicanal se mezcla en estéreo.
+7. En **Exportar** revisá las dimensiones y el tamaño estimado, y elegí un archivo nuevo. Si se cancela, se descartan los temporales.
+
+## Edición directa
+
+- Hacé **clic derecho** en la vista previa o sobre un clip para ver acciones rápidas. En la vista previa, Dividir corta en el cabezal. En la línea de tiempo, corta en el lugar del clic. En video e imágenes también podés seleccionar filtros de color y desenfoque.
+- Seleccioná la imagen o el video en la vista previa. En **Tamaño**, arrastrá un borde para cambiar un eje o una esquina para conservar la proporción. Mayús permite cambiar los dos ejes libremente desde una esquina. También podés escribir el ancho y el alto en píxeles en el panel **Clip**. Esas medidas corresponden al lienzo de origen y se escalan en la exportación.
+- Cambiá a **Recortar** para ajustar la parte visible con los mismos controles. El recorte directo mantiene la escala de la imagen. El botón **Editar encuadre** conserva los formatos predefinidos y permite cambiar la proporción de todo el proyecto.
+- Hacé doble clic sobre un título en el monitor o su clip en la línea de tiempo. Enter aplica el texto, Mayús + Enter agrega una línea y Esc cancela. Arrastrá las esquinas del título para cambiar la escala. El panel derecho sigue disponible.
+- **Ctrl + V** agrega imágenes, videos y audios del portapapeles a Medios y los inserta en el cabezal. Varios archivos se insertan en secuencia. Dentro de los campos de texto se conserva el pegado habitual.
+- Arrastrá desde **Medios** para ver **Inicio** y **Final** en la cabecera de las pistas compatibles. Inicio desplaza también los clips vinculados. **Nueva pista** en la esquina superior izquierda inserta en cero. Sobre la regla de tiempo podés elegir dónde comienza la nueva pista. En pistas existentes, soltá en un espacio libre o en el borde de otro clip.
+- El botón de cámara o **F** extrae el fotograma del video original al que apunta el cabezal. Si hay varios videos activos, usa el seleccionado o el primero visible. El PNG conserva la resolución de origen, sin recortes, filtros ni títulos. Se agrega a **Medios** sin cambiar la línea de tiempo. Usá **Guardar PNG** en su ficha para guardar una copia donde quieras.
+
+Para unir dos fragmentos deben ser contiguos en el material de origen y conservar los mismos ajustes. Para juntar grabaciones distintas, colocalas una junto a otra con el imán activado. El doble clic en el nombre de una pista permite renombrarla. La división entre la vista previa y la línea de tiempo es ajustable.
+
+## Proyectos y archivos
+
+- **Proyectos** permite crear y reabrir montajes. La pestaña **Notas** se guarda con el proyecto. Al abrir Cleave se recupera el último proyecto modificado.
+- Los archivos `.cleave` son JSON en `%LOCALAPPDATA%\Cleave\Proyectos`. Guardan rutas y decisiones de edición. Conservá los originales en su ubicación. Si movés un original, devolvelo a la ruta indicada antes de exportar.
+- Para archivos copiados desde el Explorador, Cleave compara la lista, los nombres y los tamaños antes de usar las rutas originales. Si no puede identificarlos, guarda una copia local. Las copias, capturas pegadas y fotogramas se conservan en `%LOCALAPPDATA%\Cleave\Medios`. Deshacer una inserción conserva esos archivos para poder rehacerla y abrir otros proyectos que los usen.
+- Los originales se leen localmente. Los videos compatibles se reproducen por rangos. Para material incompatible puede hacer falta una copia temporal de vista previa o una extracción de audio. La exportación usa los originales.
+- Las formas de onda se dibujan al ver hasta tres minutos de un clip. Acercá el zoom en tomas largas. La miniatura identifica el archivo de origen.
+- El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
+
+## Espacio en disco
+
+Abrí **Almacenamiento local** desde el ícono de disco y elegí **Limpiar caché y diagnósticos**. Si hay una vista previa en preparación, esperá a que termine. Lo que siga en uso puede regenerarse al reproducir.
+
+| Datos en `%LOCALAPPDATA%\Cleave` | Cuándo se eliminan |
+| --- | --- |
+| `preview-*` con miniaturas, video compatible y audio temporal | Al cerrar la sesión del motor o al limpiar. Hay un presupuesto de 1 GiB por sesión. Si hace falta espacio, salen primero los archivos que llevan más tiempo sin usarse. |
+| `fallos-v1.log` | Al limpiar, al superar 64 KiB o al detectar 14 días sin actividad durante el mantenimiento. Solo registra fallos no controlados con hora, versión y categoría. |
+| `Proyectos` y `Medios` | Se conservan. Los medios pegados y las capturas pueden ser las únicas copias existentes. |
+| `Ventana` | El perfil de Cleave lo administra Edge. El panel muestra su tamaño por separado. |
+
+El límite de 1 GiB se aplica a vistas previas. Para exportar, reservá espacio adicional junto al destino para el MP4 y los segmentos temporales del montaje. La limpieza conserva los originales y las exportaciones.
+
+## Exportación
+
+El primer video define los fps, el códec de referencia y la resolución inicial. La resolución de origen conserva el lado corto y la proporción del lienzo. Las alternativas son 720p, 1080p, 1440p (QHD, rotulado 2K) y 2160p (UHD). Por ejemplo, un proyecto 9:16 a 1080p produce 1080 × 1920.
+
+El perfil equilibrado usa el bitrate del primer video y ajusta el objetivo según el códec y la cantidad de píxeles. El tamaño real varía con la duración y la complejidad. Una recodificación con pérdida no garantiza identidad con el original.
+
+| Motor | Aceleración para clips sencillos | Estado |
+| --- | --- | --- |
+| AMD AMF | D3D11VA y escalado AMF | Probado con AV1, H.264 y HEVC en RX 9070 XT |
+| NVIDIA NVENC | NVDEC, CUDA y escalado CUDA | **Experimental** |
+| Intel Quick Sync | QSV y escalado QSV | **Experimental** |
+| CPU | libaom-av1, libx264 o libx265 | Disponible sin GPU compatible |
+
+**Automática** respeta el códec elegido. Al recodificar, prueba los motores compatibles en el orden de alto rendimiento de Windows. Si reconoce un fallo de aceleración, puede volver a intentar con otro motor y, por último, con CPU. Si elegís un fabricante manualmente, mantiene ese codificador o informa el fallo. El resultado indica qué motor terminó la exportación.
+
+La primera vez que elegís cada códec, Cleave intenta codificar dos cuadros sintéticos de 640 × 360 por fabricante detectado. No escribe archivos de prueba en disco. Las opciones que fallan quedan deshabilitadas durante esa sesión. Después de cambiar de GPU o actualizar el controlador, cerrá y volvé a abrir Cleave. Si hay dos tarjetas de la misma marca, se ofrece un motor y FFmpeg elige el dispositivo dentro de esa familia.
+
+La prueba corta verifica el codificador. La compatibilidad del decodificador, la resolución de salida y la transferencia directa dependen del equipo. Para probar una GPU nueva, exportá primero un fragmento breve y elegí el fabricante explícitamente. Verificá la duración, el audio, la imagen y el motor informado al terminar.
+
+La ruta directa mantiene los cuadros en la GPU para un único clip visual que cubre todo el montaje, incluso con cortes al inicio o al final, sin efectos ni cambios de encuadre. Al reducir proporcionalmente en **Equilibrado** y **Menor tamaño** se utiliza el escalador del fabricante. **Mayor calidad** conserva Lanczos al reducir. Los títulos, filtros y capas usan composición con la CPU y pueden seguir codificando en la GPU.
+
+Cleave puede copiar el flujo de video sin recodificar con un MP4 SDR completo, sin cambios visuales, mismo tamaño y códec, perfil equilibrado y motor automático, en un solo lote de render. La mezcla de audio se genera de nuevo. Las demás salidas son SDR BT.709 de 8 bits. La vista previa de filtros es aproximada. El límite del motor es de 24 horas, hasta 8192 píxeles por eje y 8192 × 4320 píxeles de área. El codificador elegido puede imponer límites menores.
+
+## Compilar desde el repositorio
+
+Usá PowerShell en Windows x64, Node 24 y pnpm 11. Cerrá la aplicación antes de reemplazar el ejecutable.
+
+```powershell
+.\scripts\Build.ps1 -LocalRust -Test -Shortcut
+```
+
+El script descarga las herramientas necesarias con verificación SHA-256, usa Rust GNU local en `.local`, prepara los binarios multimedia en `bin` y genera `Cleave.exe` en la raíz. Si ya disponés de Rust con su linker podés omitir `-LocalRust`. `-Shortcut` crea el acceso directo en el escritorio. `-PrepareOnly` prepara las dependencias y `-NoInstall` permite compilar sin reemplazar el ejecutable en uso. `-Test` incluye pruebas de edición, render y un recorrido en Edge con material sintético. Para el recorrido con material propio, indicá la ruta de un MP4 audiovisual 16:9 de al menos siete segundos en la variable de entorno `CLEAVE_SAMPLE`.
+
+Después de modificar la interfaz ejecutá `pnpm run ui` antes de compilar con Cargo. Los recursos se incluyen en tiempo de compilación. Las pruebas de navegador se ejecutan contra una compilación debug con proyectos de prueba aislados y sin abrir selectores de archivos del usuario.
+
+La fuente del ícono es `assets/cleave.png`. Si la cambiás, ejecutá `node scripts/Icon.mjs` para regenerar `web/cleave.ico`. El script de compilación local prepara LLVM RC y CVTRES para Rust GNU x64. Si usás un entorno GNU propio, incluí esas dos herramientas en el PATH. Con MSVC se usa el compilador de recursos del SDK de Windows.
+
+Con el entorno Rust preparado, `cargo test --locked --features native-dialog-tests dialogs:: -- --ignored` abre y cancela dos selectores reales de Windows para verificar su posición. La prueba requiere un escritorio interactivo.
+
+## Probar una GPU nueva
+
+Con las herramientas de compilación en el `PATH` y los binarios multimedia en `bin`, podés exigir una prueba de la GPU que te interesa. Usá `amd`, `nvidia` o `intel` según el equipo.
+
+```powershell
+$env:CLEAVE_TEST_GPU = 'nvidia'
+cargo test --locked smoke_detected_encoders -- --ignored --nocapture
+Remove-Item Env:CLEAVE_TEST_GPU
+```
+
+La prueba genera un segundo de video sintético a 1080p, lo exporta a 720p para cada combinación de motor y códec disponible y comprueba el resultado con FFprobe. Falla si el fabricante elegido no logra codificar en ningún formato. Revisá en la salida qué códecs pasaron y si se usó la ruta directa. Para comprobar la mezcla de audio, los títulos y filtros, exportá también un fragmento de tu proyecto.
