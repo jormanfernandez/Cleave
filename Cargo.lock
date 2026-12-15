@@ -269,12 +269,14 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "tempfile",
  "tiny_http",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

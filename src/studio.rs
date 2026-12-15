@@ -273,11 +273,13 @@ fn pick_files() -> Vec<PathBuf> {
     if let Some(files) = std::env::var_os("CLEAVE_FIXTURES") {
         return std::env::split_paths(&files).collect();
     }
-    rfd::FileDialog::new()
-        .set_title("Importar a Cleave")
-        .add_filter("Multimedia", media::EXTENSIONS)
-        .pick_files()
-        .unwrap_or_default()
+    crate::dialogs::show(|dialog| {
+        dialog
+            .set_title("Importar a Cleave")
+            .add_filter("Multimedia", media::EXTENSIONS)
+            .pick_files()
+    })
+    .unwrap_or_default()
 }
 #[cfg(windows)]
 fn pick_frame_destination(name: &str) -> Option<PathBuf> {
@@ -290,11 +292,13 @@ fn pick_frame_destination(name: &str) -> Option<PathBuf> {
             return None;
         }
     }
-    let file = rfd::FileDialog::new()
-        .set_title("Guardar fotograma con un nombre nuevo")
-        .add_filter("Imagen PNG", &["png"])
-        .set_file_name(name)
-        .save_file()?;
+    let file = crate::dialogs::show(|dialog| {
+        dialog
+            .set_title("Guardar fotograma con un nombre nuevo")
+            .add_filter("Imagen PNG", &["png"])
+            .set_file_name(name)
+            .save_file()
+    })?;
     Some(file.with_extension("png"))
 }
 #[cfg(not(windows))]
@@ -312,11 +316,13 @@ fn pick_destination(name: &str) -> Option<PathBuf> {
         .filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c))
         .take(100)
         .collect();
-    let file = rfd::FileDialog::new()
-        .set_title("Exportar MP4 con un nombre nuevo")
-        .add_filter("Video MP4", &["mp4"])
-        .set_file_name(format!("{clean}.mp4"))
-        .save_file()?;
+    let file = crate::dialogs::show(|dialog| {
+        dialog
+            .set_title("Exportar MP4 con un nombre nuevo")
+            .add_filter("Video MP4", &["mp4"])
+            .set_file_name(format!("{clean}.mp4"))
+            .save_file()
+    })?;
     Some(file.with_extension("mp4"))
 }
 #[cfg(not(windows))]

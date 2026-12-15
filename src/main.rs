@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod clipboard;
+#[cfg(windows)]
+mod dialogs;
 mod ingest;
 mod media;
 mod model;
