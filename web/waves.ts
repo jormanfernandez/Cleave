@@ -57,7 +57,7 @@ function draw(span: Span, block: number, samples: Uint8Array) {
   const step = (end - start) / canvas.width
   const first = Math.max(0, Math.floor((offset - start) / step))
   const last = Math.min(canvas.width, Math.ceil((offset + samples.length - start) / step))
-  ctx.fillStyle = '#73e1c7'
+  ctx.fillStyle = '#f4d6a1'
   for (let x = first; x < last; x++) {
     const a = Math.max(0, Math.floor(start + x * step - offset))
     const b = Math.min(samples.length, Math.ceil(start + (x + 1) * step - offset))

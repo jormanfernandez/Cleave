@@ -487,13 +487,13 @@ export class Tracks {
       const x = Math.round(n * tick - this.scrollX)
       if (n % 5 === 0 && x >= -4) {
         const label = stamp((n * step) / 5, precision)
-        ctx.fillStyle = '#aab4c3'
+        ctx.fillStyle = '#c2b7a8'
         if (x + 6 + ctx.measureText(label).width <= width) ctx.fillText(label, x + 6, 13)
       }
-      ctx.fillStyle = n % 5 === 0 ? '#687382' : '#404854'
+      ctx.fillStyle = n % 5 === 0 ? '#8a7c6c' : '#554c41'
       ctx.fillRect(x, height - (n % 5 === 0 ? 10 : 5), 1, 10)
     }
-    ctx.fillStyle = '#ffc471'
+    ctx.fillStyle = '#ffcb78'
     for (const t of this.host.project().markers) {
       const x = Math.round(t * this.scale - this.scrollX)
       if (x < -5 || x > width + 5) continue
