@@ -23,6 +23,10 @@ pub struct Asset {
     pub audio: Vec<Audio>,
     pub bytes: u64,
     pub hdr: bool,
+    #[serde(default)]
+    pub display_checked: bool,
+    #[serde(default)]
+    pub direct_compatible: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -113,4 +117,6 @@ pub struct Export {
     pub project: Project,
     pub preset: Preset,
     pub titles: HashMap<String, String>,
+    #[serde(default)]
+    pub regions: HashMap<String, [u32; 4]>,
 }

@@ -1,8 +1,15 @@
 # Cleave
 
-Editor de video local para Windows 11 x64. Abre una ventana independiente con Microsoft Edge. El motor de edición usa Rust, FFmpeg y FFprobe. La interfaz y sus íconos están incluidos en el ejecutable.
+Proyecto personal de edición de video local para Windows 11 x64, optimizado para una **AMD Radeon RX 9070 XT de 16 GB**, Ryzen 7 5700X3D y 32 GB de RAM. El caso principal son grabaciones AV1 4K a 60 fps de AMD Adrenalin. Abre una ventana independiente con Microsoft Edge. El motor usa Rust, FFmpeg y FFprobe. La interfaz y sus íconos están incluidos en el ejecutable.
 
-## Edición directa en la versión 0.2
+## Versión 0.3
+
+- Al importar o elegir el destino de un MP4 o PNG, el selector de Windows se muestra al frente hasta que lo cerrás.
+- El botón de disco junto al teclado permite ver el espacio utilizado y limpiar temporales. Al iniciar y al abrir un proyecto, Cleave busca vistas previas abandonadas.
+- Si otra ventana guardó el mismo proyecto, Cleave conserva tus cambios en una copia y continúa editando esa copia.
+- Las exportaciones sencillas compatibles pueden mantener los fotogramas en la Radeon desde la decodificación hasta AMF. Ver [mediciones, comprobaciones y límites](docs/AUDITORIA-0.3.md).
+
+## Edición directa
 
 - Hacé **clic derecho** en la vista previa o sobre un clip para ver acciones rápidas. En la vista previa, Dividir corta en el cabezal. En la línea de tiempo, corta en el lugar del clic. En video e imágenes también podés seleccionar filtros de color y desenfoque.
 - Seleccioná la imagen o el video en la vista previa. En **Tamaño**, arrastrá un borde para cambiar un eje o una esquina para conservar la proporción. Mayús permite cambiar los dos ejes libremente desde una esquina. También podés escribir el ancho y el alto en píxeles en el panel **Clip**. Esas medidas corresponden al lienzo de origen y se escalan en la exportación.
@@ -49,11 +56,26 @@ Para unir dos fragmentos deben ser contiguos en el material de origen y conserva
 - Las formas de onda se dibujan al ver hasta tres minutos de un clip. Acercá el zoom en tomas largas. La miniatura identifica el archivo, no el instante exacto del corte.
 - El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. La carpeta `web` contiene el ícono del acceso directo. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
 
+## Espacio en disco
+
+Abrí **Almacenamiento local** desde el ícono de disco y elegí **Limpiar caché y diagnósticos**. Si hay una vista previa en preparación, esperá a que termine. Lo que siga en uso puede regenerarse al reproducir.
+
+| Datos en `%LOCALAPPDATA%\Cleave` | Cuándo se eliminan |
+| --- | --- |
+| `preview-*` con miniaturas, video compatible y audio temporal | Al cerrar la sesión del motor o al limpiar. Hay un presupuesto de 1 GiB por sesión. Si hace falta espacio, salen primero los archivos que llevan más tiempo sin usarse. |
+| `fallos-v1.log` | Al limpiar, al superar 64 KiB o al detectar 14 días sin actividad durante el mantenimiento. Solo registra fallos no controlados con hora, versión y categoría. |
+| `Proyectos` y `Medios` | Se conservan. Los medios pegados y las capturas pueden ser las únicas copias existentes. |
+| `Ventana` | El perfil de Cleave lo administra Edge. El panel muestra su tamaño por separado. |
+
+El límite de 1 GiB se aplica a vistas previas. Para exportar, reservá espacio adicional junto al destino para el MP4 y los segmentos temporales del montaje. La limpieza conserva los originales y las exportaciones.
+
 ## Exportación
 
 El primer video define los fps, el códec de referencia y la resolución inicial. La resolución de origen conserva el lado corto y la proporción del lienzo. Las alternativas son 720p, 1080p, 1440p (QHD, rotulado 2K) y 2160p (UHD). Por ejemplo, un proyecto 9:16 a 1080p produce 1080 × 1920.
 
 El modo automático intenta AMD AMF y admite una alternativa por CPU. Podés forzar GPU o CPU y elegir AV1, HEVC o H.264. El perfil equilibrado usa el bitrate del primer video y ajusta el objetivo según el códec y la cantidad de píxeles. El tamaño real varía con la duración y la complejidad. Una recodificación con pérdida no garantiza identidad con el original.
+
+**AMD AMF · D3D11 directo** indica que el video compatible pasó por la GPU sin volver a la RAM para componer. Se admite un único clip visual que cubra el montaje, incluso con cortes al inicio o al final, sin efectos ni cambios de encuadre. Al reducir proporcionalmente en los perfiles **Equilibrado** y **Menor tamaño** se usa escalado bicúbico de AMF. El perfil **Mayor calidad** conserva Lanczos al reducir. Los títulos, filtros y capas usan composición con la CPU y pueden seguir codificando en AMF.
 
 Cleave puede copiar el flujo de video sin recodificar con un MP4 SDR completo, sin cambios visuales, mismo tamaño y códec, perfil equilibrado y motor automático, en un solo lote de render. La mezcla de audio se genera de nuevo. Las demás salidas son SDR BT.709 de 8 bits. La vista previa de filtros es aproximada. El límite del motor es de 24 horas, hasta 8192 píxeles por eje y 8192 × 4320 píxeles de área. El codificador elegido puede imponer límites menores.
 
@@ -69,4 +91,6 @@ El script descarga las herramientas necesarias con verificación SHA-256, usa Ru
 
 Después de modificar la interfaz ejecutá `pnpm run ui` antes de compilar con Cargo. Los recursos se incluyen en tiempo de compilación. Las pruebas de navegador se ejecutan contra una compilación debug con proyectos de prueba aislados y sin abrir selectores de archivos del usuario.
 
-Ver [decisiones técnicas y pruebas](docs/DECISIONES.md). Los íconos de Lucide conservan su [licencia](LICENSE-lucide.txt). Los binarios de FFmpeg se obtienen por separado junto con su licencia y la referencia al código fuente en `bin\README.txt`.
+Con el entorno Rust preparado, `cargo test --locked --features native-dialog-tests dialogs:: -- --ignored` abre y cancela dos selectores reales de Windows para verificar su posición. La prueba requiere un escritorio interactivo.
+
+Ver [decisiones técnicas y pruebas](docs/DECISIONES.md). Los íconos de Lucide conservan su [licencia](LICENSE-lucide.txt). La [copia local de tiny_http](vendor/tiny_http/CLEAVE.md) incluye sus licencias y los cambios aplicados. Los binarios de FFmpeg se obtienen por separado junto con su licencia y la referencia al código fuente en `bin\README.txt`.

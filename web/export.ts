@@ -111,10 +111,28 @@ export function showExport(project: Project) {
     lock(true)
     try {
       const titles: Record<string, string> = {}
+      const regions: Record<string, number[]> = {}
+      const seen = new Map<string, string>()
+      let bytesUsed = 0
       for (const c of project.clips) {
-        if (!c.asset && !T.track(project, c).muted) titles[c.id] = titlePng(c, w, h)
+        if (c.asset || T.track(project, c).muted) continue
+        const shape = JSON.stringify([c.text, c.size, c.zoom, c.x, c.y, c.color, c.box])
+        const previous = seen.get(shape)
+        if (previous) {
+          titles[c.id] = '@' + previous
+          continue
+        }
+        const { png, region } = await titlePng(c, w, h)
+        regions[c.id] = region
+        bytesUsed += png.length
+        if (bytesUsed > 48 * 1024 * 1024)
+          throw Error(
+            'Los títulos superan el presupuesto de memoria. Reducí la resolución o la cantidad de títulos diferentes.',
+          )
+        titles[c.id] = png
+        seen.set(shape, c.id)
       }
-      current = await api<Job | undefined>('export', { project, preset: options, titles })
+      current = await api<Job | undefined>('export', { project, preset: options, titles, regions })
       if (current) progress()
       else {
         lock(false)

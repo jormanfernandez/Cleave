@@ -37,3 +37,10 @@ La vista previa de color y desenfoque usa filtros del navegador. El resultado de
 - Al pegar desde el Explorador, `src/clipboard.rs` contrasta los archivos del evento con los de Windows. Si no hay coincidencia completa, `src/ingest.rs` recibe los bytes de cada archivo en flujo. Los medios generados se conservan fuera de la caché de previsualización. El fotograma se extrae de la fuente usando el tiempo del cabezal, el inicio del clip y su desplazamiento dentro del original.
 - La exportación limita el grafo al número de fotogramas del montaje y mantiene la cadencia del grafo en FFmpeg. Una prueba con video AV1 4K a 60 fps, lienzo vertical, recorte y siete títulos pasó de 1220 a 1218 fotogramas, con audio y video de 20,300 segundos. La captura de fuente dio un PNG de 3840 × 2160.
 - Pasaron 24 pruebas de línea de tiempo, 18 de Rust y el recorrido de Edge. El recorrido usa eventos de pegado con archivos reales y rutas de prueba, sin reemplazar el portapapeles del usuario. El selector de destino de PNG se reemplaza por una ruta de prueba en la compilación de depuración.
+
+## Versión 0.3 · Rendimiento y almacenamiento
+
+- Para este proyecto personal se prioriza la RX 9070 XT. En un montaje sencillo compatible se evita descargar cuadros a RAM entre la decodificación D3D11VA y AMF. Se preserva la composición para filtros y títulos, y Lanczos para reducir en Mayor calidad.
+- Se separan los archivos de proyecto y los medios permanentes de las vistas previas regenerables. La cuota es por sesión y la limpieza automática respeta el bloqueo de otras ventanas. Los diagnósticos guardan únicamente hora, versión y tipo de fallo.
+- Las aperturas y guardados se coordinan entre la interfaz y el motor. Si dos ventanas editan la misma revisión, la segunda conserva sus cambios en una copia. Los selectores nativos de archivos se muestran al frente mientras están abiertos.
+- La [auditoría de la versión 0.3](AUDITORIA-0.3.md) detalla las pruebas, los límites de la revisión y las mediciones en el equipo de referencia.

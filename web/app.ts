@@ -8,6 +8,7 @@ import { bindQuickMenu } from './quick'
 import { extractFrame, onPaste, savePngButton, type Batch } from './transfer'
 import { cropEditor } from './crop'
 import { Projects } from './projects'
+import { bindStorage } from './storage'
 import { exporting, showExport } from './export'
 import {
   $,
@@ -92,23 +93,47 @@ function load(project: Project) {
   render()
   seek(0)
 }
-function edit(fn: (project: Project) => void, selectId?: string) {
-  const old = structuredClone(p)
+// Assets are immutable descriptors and notes have their own editing history.
+function snapshot(p: Project): Project {
+  return {
+    ...p,
+    notes: '',
+    assets: p.assets.slice(),
+    tracks: p.tracks.map((t) => ({ ...t })),
+    markers: p.markers.slice(),
+    clips: p.clips.map((c) => ({ ...c, crop: c.crop.slice() })),
+  }
+}
+function edit(fn: (project: Project) => void, selectId?: string, markersOnly = false) {
+  const old = snapshot(p)
   const prior = selected
   try {
     fn(p)
     T.validate(p)
     if (selectId !== undefined) selected = selectId
     before.push({ snapshot: old, selection: prior })
-    if (before.length > 80) before.shift()
+    let retained = 0
+    for (let i = before.length - 1; i >= 0; i--) {
+      const { clips, tracks, assets, markers } = before[i].snapshot
+      retained += clips.length + tracks.length + Math.ceil((assets.length + markers.length) / 20)
+      if (before.length - i > 80 || retained > 100000) {
+        before.splice(0, i + 1)
+        break
+      }
+    }
     after.length = 0
     projects.changed()
   } catch (e) {
+    old.notes = p.notes
     p = old
     selected = prior
     notify(e)
   }
-  render()
+  if (markersOnly && p !== old) {
+    button('undo').disabled = false
+    button('redo').disabled = true
+    tracks.refreshMarkers()
+  } else render()
 }
 function history(from: Revision[], to: Revision[]) {
   const next = from.pop()
@@ -116,6 +141,10 @@ function history(from: Revision[], to: Revision[]) {
   preview.pause()
   to.push({ snapshot: p, selection: selected })
   next.snapshot.notes = p.notes
+  if (next.snapshot.id !== p.id) {
+    next.snapshot.id = p.id
+    next.snapshot.name = p.name
+  }
   p = next.snapshot
   selected = next.selection
   projects.changed()
@@ -244,6 +273,8 @@ async function capture() {
   const origin = p.id
   button('takeFrame').disabled = capturing = true
   try {
+    await projects.ready()
+    if (origin !== p.id) return
     const asset = await extractFrame(p, selected, time)
     if (p.id !== origin) return notify('El fotograma se guardó en ' + asset.path)
     edit(() => p.assets.push(asset))
@@ -295,6 +326,8 @@ async function ingest(get?: () => Promise<Batch>) {
   button('import').disabled = button('start').disabled = true
   $('foot').textContent = get ? 'Pegando archivos…' : 'Leyendo metadatos…'
   try {
+    await projects.ready()
+    if (origin !== p.id) return
     const { assets, errors } = get ? await get() : await api<Batch>('import')
     if (origin !== p.id) return notify('Cambiaste de proyecto antes de terminar la importación.')
     if (assets.length) includeMedia(assets, !!get, start)
@@ -334,11 +367,15 @@ function action(key: string) {
     })
   const pos = T.frame(p, time)
   if (key === 'marker')
-    return edit(() => {
-      const idx = p.markers.findIndex((t) => Math.abs(t - pos) < 0.5 / T.fps(p))
-      if (idx >= 0) p.markers.splice(idx, 1)
-      else p.markers.push(pos)
-    })
+    return edit(
+      () => {
+        const idx = p.markers.findIndex((t) => Math.abs(t - pos) < 0.5 / T.fps(p))
+        if (idx >= 0) p.markers.splice(idx, 1)
+        else p.markers.push(pos)
+      },
+      undefined,
+      true,
+    )
   const c = clip()
   if (!c) return notify('Seleccioná un clip de la línea de tiempo')
   preview.pause()
@@ -448,6 +485,10 @@ function keyboard(e: KeyboardEvent) {
 }
 
 function controls() {
+  bindStorage(
+    () => preview.pause(),
+    () => preview.clearCache(),
+  )
   bindQuickMenu({
     project: current,
     selected: () => selected,

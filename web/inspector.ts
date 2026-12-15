@@ -71,6 +71,8 @@ export class Inspector {
     $('tabProject').onclick = $('ratio').onclick = () => this.show('project')
   }
   show(tab: string) {
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && this.root.contains(focused)) focused.blur()
     this.tab = tab
     this.render()
   }

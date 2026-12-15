@@ -1,3 +1,6 @@
+mod projects;
+pub(crate) use projects::local_source;
+
 use crate::{
     clipboard, ingest, media,
     model::{Asset, Export, Job, Project},
@@ -6,9 +9,8 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -21,24 +23,12 @@ pub struct Studio {
     pub bin: PathBuf,
     root: PathBuf,
     media_dir: PathBuf,
-    known: Mutex<HashMap<String, Asset>>,
+    registry: Mutex<projects::Registry>,
     pub cache: media::Cache,
     job: Mutex<Job>,
     cancelled: AtomicBool,
-    saving: Mutex<()>,
 }
 
-fn safe_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-fn read_file(path: &Path) -> Result<Project> {
-    let p: Project = serde_json::from_slice(&fs::read(path)?)?;
-    ensure!(
-        safe_id(&p.id) && p.assets.iter().all(|a| safe_id(&a.id)),
-        "ID de proyecto inválido"
-    );
-    Ok(p)
-}
 fn job(state: &str, msg: &str, output: &str) -> Job {
     Job {
         state: state.into(),
@@ -57,99 +47,20 @@ impl Studio {
             cache: media::Cache::new(home)?,
             media_dir: home.join("Medios"),
             root,
-            known: Default::default(),
+            registry: Default::default(),
             job: Mutex::new(job("idle", "", "")),
             cancelled: AtomicBool::new(false),
-            saving: Mutex::new(()),
         })
     }
     pub fn busy(&self) -> bool {
         self.job.lock().unwrap().state == "running"
     }
-    fn library(&self) -> Result<Value> {
-        let mut projects = Vec::new();
-        let mut errors = Vec::new();
-        for entry in fs::read_dir(&self.root)?.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("cleave") {
-                continue;
-            }
-            match read_file(&path) {
-                Ok(p) => {
-                    let modified = entry
-                        .metadata()?
-                        .modified()?
-                        .duration_since(std::time::UNIX_EPOCH)?
-                        .as_millis() as u64;
-                    projects.push(json!({"id":p.id,"name":p.name,"modified":modified,"count":p.assets.len(),"notes":p.notes.chars().take(140).collect::<String>()}))
-                }
-                Err(_) => errors.push(entry.file_name().to_string_lossy().into_owned()),
-            }
-        }
-        projects.sort_by_key(|x| std::cmp::Reverse(x["modified"].as_u64()));
-        Ok(json!({"projects":projects,"errors":errors}))
-    }
-    fn open(&self, id: &str) -> Result<Value> {
-        ensure!(safe_id(id), "Proyecto inválido");
-        let p = read_file(&self.root.join(format!("{id}.cleave")))?;
-        ensure!(id == p.id, "ID incorrecto");
-        let mut known = self.known.lock().unwrap();
-        let mut missing = Vec::new();
-        for a in &p.assets {
-            if !Path::new(&a.path).is_file() {
-                missing.push(&a.name)
-            }
-            known.insert(a.id.clone(), a.clone());
-        }
-        Ok(json!({"project":p,"missing":missing}))
-    }
-    fn authorize(&self, p: &mut Project) -> Result<()> {
-        ensure!(
-            safe_id(&p.id) && !p.name.trim().is_empty(),
-            "Falta nombre o ID de proyecto"
-        );
-        let known = self.known.lock().unwrap();
-        for a in &mut p.assets {
-            let original = known
-                .get(&a.id)
-                .context("Importá el archivo antes de usarlo")?;
-            ensure!(original.path == a.path, "Origen no reconocido");
-            *a = original.clone()
-        }
-        Ok(())
-    }
-    fn save(&self, mut p: Project) -> Result<Value> {
-        self.authorize(&mut p)?;
-        let _guard = self.saving.lock().unwrap();
-        let path = self.root.join(format!("{}.cleave", p.id));
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.root)?;
-        serde_json::to_writer(tmp.as_file_mut(), &p)?;
-        tmp.flush()?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&path)?;
-        Ok(json!(true))
-    }
-    pub fn asset(&self, id: &str) -> Result<Asset> {
-        self.known
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .context("Archivo desconocido")
-    }
-    fn register(&self, asset: Asset) -> Asset {
-        self.known
-            .lock()
-            .unwrap()
-            .insert(asset.id.clone(), asset.clone());
-        asset
-    }
     fn import(&self, paths: Vec<PathBuf>) -> Result<Value> {
         let mut assets = Vec::new();
         let mut errors = Vec::new();
         for path in paths {
-            match media::probe(&self.bin, &path) {
-                Ok(a) => assets.push(self.register(a)),
+            match self.import_one(&path) {
+                Ok(a) => assets.push(a),
                 Err(e) => errors.push(format!(
                     "{} · {e}",
                     path.file_name().unwrap_or_default().to_string_lossy()
@@ -160,12 +71,12 @@ impl Studio {
     }
     pub fn upload(&self, name: &str, len: usize, input: &mut dyn Read) -> Result<Asset> {
         let asset = ingest::upload(&self.bin, &self.media_dir, name, len, input)?;
-        Ok(self.register(asset))
+        self.register(asset)
     }
     fn frame(&self, req: ingest::Frame) -> Result<Value> {
         let source = self.asset(&req.id)?;
         let image = ingest::frame(&self.bin, &self.media_dir, &source, req.time)?;
-        Ok(json!(self.register(image)))
+        Ok(json!(self.register(image)?))
     }
     fn save_frame(&self, req: ingest::SaveFrame) -> Result<Value> {
         let asset = self.asset(&req.id)?;
@@ -220,9 +131,16 @@ impl Studio {
     }
     pub fn api(self: &Arc<Self>, path: &str, body: &[u8]) -> Result<Value> {
         match path {
+            "storage" => Ok(self.cache.store.stats()),
+            "clear-cache" => self.cache.store.clear(),
+            "fault" => {
+                self.cache.store.fault("ui-unhandled");
+                Ok(json!(true))
+            }
             "list" => self.library(),
             "open" => self.open(&serde_json::from_slice::<String>(body)?),
-            "save" => self.save(serde_json::from_slice(body)?),
+            "activate" => self.activate(serde_json::from_slice(body)?),
+            "save" => self.save(projects::decode(body)?),
             "import" => self.import(pick_files()),
             "paste" => {
                 let req: clipboard::Paste = serde_json::from_slice(body)?;
@@ -244,7 +162,8 @@ impl Studio {
                 Ok(json!(true))
             }
             "estimate" => {
-                let req: Export = serde_json::from_slice(body)?;
+                let mut req: Export = serde_json::from_slice(body)?;
+                self.authorize(&mut req.project)?;
                 render::estimate(&req.project, &req.preset)
             }
             "export" => self.start(serde_json::from_slice(body)?),
@@ -332,15 +251,4 @@ fn pick_files() -> Vec<PathBuf> {
 #[cfg(not(windows))]
 fn pick_destination(_: &str) -> Option<PathBuf> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn accepts_only_local_ids() {
-        assert!(!safe_id("../secret"));
-        assert!(!safe_id(&"x".repeat(32)));
-        assert!(safe_id(&"2ab3".repeat(8)));
-    }
 }

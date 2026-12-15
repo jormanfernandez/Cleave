@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use std::process::Command;
 
-fn sample() -> Export {
+pub(super) fn sample() -> Export {
     serde_json::from_value(json!({
         "project": {
             "id":"p", "name":"Test", "notes":"", "ratio":0, "master":1, "markers":[],
@@ -50,6 +50,35 @@ fn only_intact_balanced_video_bypasses_encoding() {
     req.project.clips[0].blur = 0.;
     req.preset.mode = "small".into();
     assert!(!plan.can_copy(&req));
+}
+
+#[test]
+fn direct_rendering_requires_compatible_source_and_preserves_quality_mode() {
+    let mut req = sample();
+    let direct = |r: &Export| {
+        let worker = Render {
+            request: r,
+            plan: Plan::new(&r.project, &r.preset).unwrap(),
+            temp: Path::new("."),
+            output: Path::new("out.mp4"),
+            ffmpeg: Path::new("ffmpeg.exe"),
+            cancelled: &AtomicBool::new(false),
+        };
+        worker.direct_filters()
+    };
+    assert!(direct(&req).is_none());
+    req.project.assets[0].direct_compatible = true;
+    assert_eq!(direct(&req).unwrap(), "setsar=1");
+    req.preset.resolution = 1080;
+    assert!(direct(&req).unwrap().contains("vpp_amf"));
+    req.preset.mode = "quality".into();
+    assert!(direct(&req).is_none());
+    req.preset.mode = "balanced".into();
+    req.project.clips[0].filter = "warm".into();
+    assert!(direct(&req).is_none());
+    req.project.clips[0].filter = "none".into();
+    req.project.clips[0].crop[0] = 0.2;
+    assert!(direct(&req).is_none());
 }
 
 #[test]

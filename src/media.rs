@@ -1,10 +1,15 @@
 use crate::model::{Asset, Audio};
+use crate::worker::Bounded;
+use crate::{
+    storage::{Store, CAP, MIB},
+    worker,
+};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::Mutex,
 };
 use uuid::Uuid;
@@ -22,6 +27,7 @@ pub fn command(path: &Path) -> Command {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x08000000);
     }
+    c.stdin(Stdio::null()).stderr(Stdio::null());
     c
 }
 
@@ -61,14 +67,14 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
             "error",
             "-protocol_whitelist",
             "file",
-            "-show_format",
-            "-show_streams",
+            "-show_entries",
+            "format=duration,bit_rate:stream=codec_type,codec_name,width,height,bit_rate,duration,r_frame_rate,avg_frame_rate,color_transfer,pix_fmt,color_space,color_range:stream_disposition=attached_pic:stream_tags=title:stream_side_data=rotation",
             "-of",
             "json",
             "-i",
         ])
         .arg(path)
-        .output()
+        .bounded(1024*1024,30)
         .context("No se pudo ejecutar ffprobe")?;
     ensure!(result.status.success(), "Formato dañado o incompatible");
     let doc: Value = serde_json::from_slice(&result.stdout)?;
@@ -90,8 +96,15 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
         })
         .collect();
     let first = v.unwrap_or(&Value::Null);
-    let width = number(&first["width"]) as u32;
-    let height = number(&first["height"]) as u32;
+    let mut width = number(&first["width"]) as u32;
+    let mut height = number(&first["height"]) as u32;
+    let rotation = first["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|s| s["rotation"].as_i64()))
+        .unwrap_or(0);
+    if rotation.rem_euclid(180) == 90 {
+        std::mem::swap(&mut width, &mut height)
+    }
     let codec = first["codec_name"]
         .as_str()
         .or_else(|| audio.first().map(|a| a.codec.as_str()))
@@ -123,6 +136,12 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
         kind: kind.into(),
         width,
         height,
+        display_checked: true,
+        direct_compatible: rotation == 0
+            && first["pix_fmt"] == "yuv420p"
+            && first["color_range"] == "tv"
+            && first["color_space"] == "bt709"
+            && first["color_transfer"] == "bt709",
         codec: codec.into(),
         bitrate: if kind == "video" && bitrate == 0 {
             total.saturating_sub(audio.iter().map(|a| a.bitrate).sum())
@@ -183,7 +202,7 @@ pub fn write_frame(bin: &Path, source: &Asset, time: f64, target: &fs::File) -> 
             "pipe:1",
         ])
         .stdout(target.try_clone()?)
-        .output()
+        .bounded(0, 60)
         .context("No se pudo iniciar FFmpeg")?;
     ensure!(
         result.status.success() && target.metadata()?.len() > 0,
@@ -213,7 +232,7 @@ pub fn mime(path: &Path) -> &'static str {
 }
 
 pub struct Cache {
-    dir: tempfile::TempDir,
+    pub store: Store,
     slots: [Mutex<()>; 4],
 }
 
@@ -230,8 +249,10 @@ fn envelope(pcm: &[u8]) -> Vec<u8> {
     pcm.chunks(240)
         .map(|chunk| {
             let peak = chunk
-                .chunks_exact(2)
-                .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|s| i16::from_le_bytes(*s).unsigned_abs())
                 .max()
                 .unwrap_or(0);
             (peak / 128).min(255) as u8
@@ -242,9 +263,7 @@ fn envelope(pcm: &[u8]) -> Vec<u8> {
 impl Cache {
     pub fn new(base: &Path) -> Result<Self> {
         Ok(Self {
-            dir: tempfile::Builder::new()
-                .prefix("preview-")
-                .tempdir_in(base)?,
+            store: Store::new(base)?,
             slots: Default::default(),
         })
     }
@@ -283,7 +302,7 @@ impl Cache {
                 "s16le",
                 "pipe:1",
             ])
-            .output()?;
+            .bounded(1_500_000, 60)?;
         ensure!(result.status.success(), "No se pudo leer el audio");
         Ok(envelope(&result.stdout))
     }
@@ -346,20 +365,44 @@ impl Cache {
                 (format!("{i}.m4a"), 2)
             }
         };
-        let dest = self.dir.path().join(format!("{}-{name}", a.id));
-        if dest.is_file() {
+        let dest = self.store.path().join(format!("{}-{name}", a.id));
+        if self.store.touch(&dest) {
             return Ok(dest);
         }
         let _guard = self.slots[slot].lock().unwrap();
-        if !dest.is_file() {
+        if !self.store.touch(&dest) {
             let tmp = dest.with_file_name(format!("work-{name}"));
-            let res = cmd.arg(&tmp).output()?;
+            let want = match slot {
+                0 => MIB,
+                1 => ((a.duration * 425_000.) as u64)
+                    .saturating_add(4 * MIB)
+                    .min(CAP - 64 * MIB),
+                _ => ((a.duration * 26_000.) as u64).saturating_add(MIB),
+            };
+            let space = self.store.reserve(want)?;
+            let _partial = worker::Partial(tmp.clone());
+            if slot == 1 {
+                let rate = (space.limit as f64 * 7.0 / a.duration).min(3_000_000.) as u64;
+                ensure!(
+                    rate >= 300_000,
+                    "La vista compatible de este video superaría 1 GiB"
+                );
+                cmd.args([
+                    "-maxrate",
+                    &rate.to_string(),
+                    "-bufsize",
+                    &(rate * 2).to_string(),
+                ]);
+            }
+            cmd.args(["-fs", &(space.limit - 65536).to_string()])
+                .arg(&tmp);
+            let res = cmd.bounded(0, if slot == 0 { 30 } else { 3600 })?;
             ensure!(
                 res.status.success(),
                 "No se pudo preparar la vista previa de {}",
                 a.name
             );
-            fs::rename(tmp, &dest)?;
+            space.publish(&tmp, &dest)?;
         }
         Ok(dest)
     }

@@ -1,8 +1,17 @@
 import { chromium } from 'playwright-core'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { resolve, join } from 'node:path'
+import {
+  mkdtempSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
+import { resolve, join, dirname, basename } from 'node:path'
 import assert from 'node:assert/strict'
 import { testDirect } from './direct.mjs'
 
@@ -55,6 +64,7 @@ const child = spawn(resolve('target/debug/cleave.exe'), ['--server'], {
 child.stderr.pipe(process.stderr)
 let browser, page
 const errors = []
+let passed = false
 try {
   const url = (await once(child.stdout, 'data'))[0].toString().trim()
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/)
@@ -91,6 +101,10 @@ try {
   await page.goto(url)
   await page.waitForSelector('.tr-scroll')
   await shot('empty')
+  await click('#storage')
+  await page.waitForSelector('#clearCache')
+  assert.match(await page.innerText('#dialog'), /1 GiB/)
+  await click('#storageDone')
   await click('#start')
   await page.waitForSelector('.tr-video .tr-clip')
   assert.equal(await page.locator('.asset').count(), 3)
@@ -189,7 +203,31 @@ try {
   assert.equal(stored.clips.find((c) => c.filter === 'vivid').crop[0], 0.03)
   assert.equal(statSync(source).mtimeMs, original.mtimeMs)
   await testDirect({ page, dir, click, change, shot, music, still, short, run })
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.asset img')].some((i) => i.naturalWidth > 0),
+  )
+  const stat = async () =>
+    (
+      await fetch(url + 'api/storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: 'null',
+      })
+    ).json()
+  const before = await stat()
+  assert(before.media > 0 && before.projects > 0 && before.cache > 0)
+  assert.equal(before.errors, 0)
+  await click('#storage')
+  await click('#clearCache')
+  await page.waitForSelector('#storageInfo')
+  const after = await stat()
+  assert.equal(after.cache, 0)
+  assert.equal(after.projects, before.projects)
+  assert.equal(after.media, before.media)
+  await click('#storageDone')
+  assert.equal(statSync(source).mtimeMs, original.mtimeMs)
   assert.deepEqual(errors, [])
+  passed = true
   console.log('Editor OK')
 } catch (e) {
   if (page) {
@@ -199,5 +237,15 @@ try {
   throw e
 } finally {
   await browser?.close()
-  child.kill()
+  if (child.exitCode === null && child.signalCode === null) {
+    const ended = once(child, 'exit')
+    child.kill()
+    await ended
+  }
+  if (passed && !process.env.CLEAVE_KEEP_TESTS) {
+    const path = realpathSync.native(dir)
+    assert.equal(dirname(path), realpathSync.native('.local'))
+    assert.match(basename(path), /^ui-[a-zA-Z0-9]{6}$/)
+    rmSync(path, { recursive: true, maxRetries: 5 })
+  }
 }

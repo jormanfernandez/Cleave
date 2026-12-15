@@ -1,5 +1,7 @@
 import {
   createElement,
+  HardDrive,
+  Trash2,
   Camera,
   Scaling,
   Download,
@@ -47,6 +49,8 @@ import {
 } from 'lucide'
 
 const icons = {
+  HardDrive,
+  Trash2,
   Camera,
   Scaling,
   Download,

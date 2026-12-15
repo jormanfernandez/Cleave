@@ -16,12 +16,22 @@ function Get-CleaveTool([string]$Url, [string]$File, [string]$Sha256) {
     }
 }
 function Install-CleaveMedia {
-    if ((Test-Path bin/ffmpeg.exe) -and (Test-Path bin/ffprobe.exe)) { return }
-    Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' '.local/ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
-    tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
-    Assert-CleaveCommand 'FFmpeg'
-    tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=1 '*/LICENSE' '*/README.txt'
-    Assert-CleaveCommand 'Documentación FFmpeg'
+    if (!(Test-Path bin/ffmpeg.exe) -and !(Test-Path bin/ffprobe.exe)) {
+        Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' '.local/ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
+        Assert-CleaveCommand 'FFmpeg'
+        tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=1 '*/LICENSE' '*/README.txt'
+        Assert-CleaveCommand 'Documentación FFmpeg'
+    }
+    $hashes = @{
+        'bin/ffmpeg.exe' = 'ED8F66CB877087A96F5BBB40A2944F0E764F2AD8870D5CB647360D912E62BC07'
+        'bin/ffprobe.exe' = 'DF0199F606FAA88E9AD192732A7C3987ACFB647663534C297772E17730611A08'
+    }
+    foreach ($tool in $hashes.Keys) {
+        if (!(Test-Path -LiteralPath $tool) -or (Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne $hashes[$tool]) {
+            throw "No se pudo verificar $tool para FFmpeg 9.1. Guardá tu copia de bin en otra carpeta y repetí la compilación."
+        }
+    }
 }
 function Enable-CleaveRust {
     $env:CARGO_HOME = "$root\.local\cargo"
@@ -74,6 +84,12 @@ try {
         Assert-CleaveCommand 'Timeline tests'
         cargo test --locked -- --include-ignored
         Assert-CleaveCommand 'Cargo tests'
+        rustc --test --edition 2018 vendor/tiny_http/src/util/equal_reader.rs -o .local/reader-tests.exe
+        Assert-CleaveCommand 'Compilar pruebas del lector'
+        & .local/reader-tests.exe
+        Assert-CleaveCommand 'Pruebas del lector'
+        node tests/ui-regression.mjs
+        Assert-CleaveCommand 'Apertura y guardado'
         cargo build --locked
         Assert-CleaveCommand 'Cargo debug'
         node tests/editor.mjs

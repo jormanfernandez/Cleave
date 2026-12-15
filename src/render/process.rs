@@ -1,7 +1,7 @@
 use super::plan::{Plan, AUDIO_RATE};
 use anyhow::{bail, ensure, Context, Result};
 use std::{
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read},
     path::Path,
     process::{Command, Stdio},
     sync::{
@@ -24,6 +24,7 @@ pub(super) fn command(ffmpeg: &Path) -> Command {
         "-hide_banner",
         "-loglevel",
         "error",
+        "-xerror",
         "-abort_on",
         "empty_output_stream",
         "-nostats",
@@ -36,7 +37,7 @@ pub(super) fn command(ffmpeg: &Path) -> Command {
     cmd
 }
 
-pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bool) {
+pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bool, direct: bool) {
     let encoder = match (hardware, plan.codec.as_str()) {
         (true, "av1") => "av1_amf",
         (true, "hevc") => "hevc_amf",
@@ -76,6 +77,9 @@ pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bo
     if plan.codec == "hevc" {
         cmd.args(["-tag:v", "hvc1"]);
     }
+    if !direct {
+        cmd.args(["-pix_fmt", "yuv420p"]);
+    }
     cmd.args([
         "-b:v",
         &plan.bitrate.to_string(),
@@ -85,8 +89,6 @@ pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bo
         &(plan.bitrate * 2).to_string(),
         "-g",
         &(plan.fps * 2.).round().to_string(),
-        "-pix_fmt",
-        "yuv420p",
         "-colorspace",
         "bt709",
         "-color_primaries",
@@ -129,13 +131,16 @@ pub(super) fn output(cmd: &mut Command, path: &Path, intermediate: bool) {
 
 pub(super) fn run(mut cmd: Command, cancelled: &AtomicBool, progress: impl Fn(f64)) -> Result<()> {
     ensure!(!cancelled.load(Ordering::Relaxed), "Exportación cancelada");
-    let mut log = tempfile::tempfile()?;
-    let mut child = cmd
+    let child = cmd
         .stdout(Stdio::piped())
-        .stderr(log.try_clone()?)
+        .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
         .context("No se pudo iniciar FFmpeg")?;
+    let mut process = crate::worker::Process::new(child);
+    let child = &mut process.child;
+    let mut errors = child.stderr.take().context("Falta stderr de FFmpeg")?;
+    let diagnostics = thread::spawn(move || error_tail(&mut errors));
     let stdout = child.stdout.take().context("No hay salida de progreso")?;
     let (tx, rx) = mpsc::channel();
     let reader = thread::spawn(move || {
@@ -155,6 +160,7 @@ pub(super) fn run(mut cmd: Command, cancelled: &AtomicBool, progress: impl Fn(f6
             let _ = child.kill();
             let _ = child.wait();
             let _ = reader.join();
+            let _ = diagnostics.join();
             bail!("Exportación cancelada");
         }
         if let Some(status) = child.try_wait()? {
@@ -167,15 +173,36 @@ pub(super) fn run(mut cmd: Command, cancelled: &AtomicBool, progress: impl Fn(f6
         }
     };
     let _ = reader.join();
+    let bytes = diagnostics.join().unwrap_or_default();
     if !status.success() {
-        let offset = log.metadata()?.len().saturating_sub(2400);
-        log.seek(SeekFrom::Start(offset))?;
-        let mut bytes = Vec::new();
-        log.read_to_end(&mut bytes)?;
         bail!(
             "FFmpeg ({status}) {}",
             String::from_utf8_lossy(&bytes).trim()
         );
     }
     Ok(())
+}
+
+fn error_tail(input: &mut impl Read) -> Vec<u8> {
+    const MAX: usize = 4096;
+    let mut buf = [0u8; MAX];
+    let mut tail = Vec::with_capacity(MAX);
+    while let Ok(n) = input.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let old = (tail.len() + n).saturating_sub(MAX);
+        tail.drain(..old);
+        tail.extend_from_slice(&buf[..n]);
+    }
+    tail
+}
+
+#[test]
+fn only_keeps_last_error_page() {
+    let mut data = vec![b'x'; 100_000];
+    data.extend_from_slice(b"last error");
+    let result = error_tail(&mut data.as_slice());
+    assert_eq!(result.len(), 4096);
+    assert!(result.ends_with(b"last error"));
 }

@@ -32,9 +32,8 @@ impl Paste {
             && self.files.iter().zip(paths).all(|(file, path)| {
                 path.is_absolute()
                     && path.file_name() == Some(OsStr::new(&file.name))
-                    && path
-                        .metadata()
-                        .is_ok_and(|info| info.is_file() && info.len() == file.size)
+                    && crate::studio::local_source(path)
+                        .is_ok_and(|m| m.is_some_and(|info| info.len() == file.size))
             })
     }
 }

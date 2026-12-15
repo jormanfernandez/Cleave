@@ -124,6 +124,7 @@ export class Tracks {
   private magnet = true
   private lastTime = 0
   private painting = false
+  private refreshWaves = false
   private dragging = false
   private dragAsset?: Asset
   private dropTarget?: HTMLElement
@@ -453,7 +454,12 @@ export class Tracks {
     this.lastTime = time
   }
 
-  private requestPaint() {
+  refreshMarkers() {
+    this.requestPaint(false)
+  }
+
+  private requestPaint(waves = true) {
+    this.refreshWaves ||= waves
     if (this.painting) return
     this.painting = true
     requestAnimationFrame(() => {
@@ -499,7 +505,10 @@ export class Tracks {
       ctx.lineTo(x - 5, height - 5)
       ctx.fill()
     }
-    this.waves.update(this.scroll, this.scale, this.viewport, this.ruler.getBoundingClientRect().bottom)
+    if (this.refreshWaves) {
+      this.refreshWaves = false
+      this.waves.update(this.scroll, this.scale, this.viewport, this.ruler.getBoundingClientRect().bottom)
+    }
   }
 
   private x(e: Pick<MouseEvent, 'clientX'>) {

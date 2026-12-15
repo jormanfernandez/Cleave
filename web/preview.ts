@@ -40,10 +40,10 @@ function drawPicture(ctx: Context, clip: Clip, image: Picture) {
   ctx.filter = 'none'
 }
 
-function drawTitle(ctx: Context, clip: Clip) {
+function drawTitle(ctx: Context, clip: Clip, view: { width: number; height: number } = ctx.canvas) {
   if (!clip.text) return
-  const { bounds, size, lines, lineHeight, padY } = titleLayout(clip, ctx.canvas, ctx)
-  const x = clip.x * ctx.canvas.width
+  const { bounds, size, lines, lineHeight, padY } = titleLayout(clip, view, ctx)
+  const x = clip.x * view.width
   const top = bounds.top + padY
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -57,15 +57,30 @@ function drawTitle(ctx: Context, clip: Clip) {
   lines.forEach((line, i) => ctx.fillText(line, x, top + (i + 0.5) * lineHeight))
 }
 
-export function titlePng(clip: Clip, width: number, height: number): string {
+export async function titlePng(clip: Clip, width: number, height: number) {
   const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  drawTitle(canvas.getContext('2d')!, clip)
-  const png = canvas.toDataURL('image/png').split(',')[1]
+  const ctx = canvas.getContext('2d')!
+  const view = { width, height }
+  const { bounds, size } = titleLayout(clip, view, ctx)
+  // Rasterize only the title at output scale. Keep the same chroma grid as the full frame.
+  const pad = Math.ceil(size * 0.6) + 4
+  const left = 2 * Math.floor(Math.max(0, bounds.left - pad) / 2)
+  const top = 2 * Math.floor(Math.max(0, bounds.top - pad) / 2)
+  canvas.width = 2 * Math.ceil(Math.min(width, bounds.left + bounds.width + pad) / 2) - left
+  canvas.height = 2 * Math.ceil(Math.min(height, bounds.top + bounds.height + pad) / 2) - top
+  const region = [left, top, canvas.width, canvas.height]
+  ctx.translate(-left, -top)
+  drawTitle(ctx, clip, view)
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   canvas.width = canvas.height = 0
-  if (!png) throw Error('No se pudo preparar el título para la exportación')
-  return png
+  if (!blob) throw Error('No se pudo preparar el título para la exportación')
+  const png = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+  return { png, region }
 }
 
 // One decoder per active source and timeline position. A picture can carry
@@ -278,6 +293,7 @@ export class Preview {
   private painted = -1
   private precise = true
   private draft?: Clip
+  private projectId = ''
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -305,8 +321,20 @@ export class Preview {
     return source
   }
 
+  clearCache() {
+    this.proxies.clear()
+    this.incompatible.clear()
+    this.extracted.clear()
+  }
+
   refresh() {
     const project = this.host.project()
+    if (this.projectId !== project.id) {
+      this.clearCache()
+      this.projectId = project.id
+      for (const input of this.inputs.values()) input.player.dispose()
+      this.inputs.clear()
+    }
     this.assets = new Map(project.assets.map((a) => [a.id, a]))
     this.lanes = lanes(project)
     this.duration = length(project)
@@ -511,7 +539,16 @@ export class Preview {
     stream?: number,
   ) {
     const proxy = kind === 'video' && this.incompatible.has(asset.id)
-    const key = JSON.stringify([clip.track, asset.id, asset.path, kind, stream, proxy])
+    // Concurrent layers may draw the same decoded frame with different transforms.
+    const key = JSON.stringify([
+      asset.id,
+      kind,
+      stream,
+      proxy,
+      kind === 'image' ? 0 : Math.round(shift(clip) * 10000),
+    ])
+    const shared = this.inputs.get(key)
+    if (shared) return shared
     let player = previous.get(key)?.player
     if (player) previous.delete(key)
     else {

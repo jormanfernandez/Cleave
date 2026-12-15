@@ -142,7 +142,8 @@ export class Handles {
     const target = e.target as HTMLElement
     const handle = target.dataset.dir
     if (target !== this.canvas && !handle) return
-    this.editor?.blur()
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused.matches('input,textarea,select')) focused.blur()
     const c = handle ? this.host.clip() : this.hit(e.clientX, e.clientY)
     if (!c) {
       this.host.select('')

@@ -22,6 +22,19 @@ pub fn estimate(project: &Project, preset: &Preset) -> Result<serde_json::Value>
     Ok(serde_json::to_value(Plan::new(project, preset)?)?)
 }
 
+fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str> {
+    let data = req.titles.get(&clip.id).context("Falta el título")?;
+    let png = match data.strip_prefix('@') {
+        Some(key) => req
+            .titles
+            .get(key)
+            .context("Referencia de título inválida")?,
+        None => data,
+    };
+    ensure!(!png.starts_with('@'), "Referencia de título circular");
+    Ok(png)
+}
+
 pub fn render(
     ffmpeg: &Path,
     request: &Export,
@@ -93,6 +106,12 @@ impl Render<'_> {
         let copy = !multiple && self.plan.can_copy(self.request);
         let mut manifest = String::new();
         let seconds = self.plan.time(self.plan.frames);
+        let direct = if hardware && !copy && !multiple && cfg!(windows) {
+            self.direct_filters()
+        } else {
+            None
+        };
+        let mut on_gpu = false;
         for (i, range) in ranges.into_iter().enumerate() {
             ensure!(
                 !self.cancelled.load(Ordering::Relaxed),
@@ -106,7 +125,14 @@ impl Render<'_> {
                 let share = if multiple { 0.94 } else { 0.995 };
                 progress(share * (start + t.min(duration)) / seconds);
             };
-            self.encode(range, hardware, copy, multiple.then_some(&part), report)?;
+            on_gpu = self.encode(
+                range,
+                hardware,
+                copy,
+                direct.as_deref(),
+                multiple.then_some(&part),
+                report,
+            )?;
             manifest.push_str(&format!("file '{name}'\nduration {duration:.9}\n"));
         }
         if multiple {
@@ -114,6 +140,8 @@ impl Render<'_> {
         }
         Ok(if copy {
             "Video sin recodificar"
+        } else if on_gpu {
+            "AMD AMF · D3D11 directo"
         } else if hardware {
             "AMD AMF"
         } else {
@@ -121,15 +149,63 @@ impl Render<'_> {
         })
     }
 
+    fn direct_filters(&self) -> Option<String> {
+        let p = &self.request.project;
+        let mut visuals = p.clips.iter().filter(|c| {
+            p.tracks
+                .iter()
+                .any(|t| t.id == c.track && !t.muted && t.kind != "audio")
+        });
+        let c = visuals.next()?;
+        let a = p.assets.iter().find(|a| a.id == c.asset)?;
+        let (w, h) = (self.plan.width, self.plan.height);
+        if visuals.next().is_some()
+            || a.kind != "video"
+            || a.hdr
+            || !a.direct_compatible
+            || !matches!(a.codec.as_str(), "av1" | "h264" | "hevc")
+            || c.start != 0.
+            || c.offset < 0.
+            || c.duration + 1e-6
+                < p.clips
+                    .iter()
+                    .map(|v| v.start + v.duration)
+                    .fold(0., f64::max)
+            || c.filter != "none"
+            || c.blur != 0.
+            || c.x != 0.5
+            || c.y != 0.5
+            || c.zoom != 1.
+            || c.stretch_x != 1.
+            || c.stretch_y != 1.
+            || c.crop != [0.; 4]
+            || !matches!(c.fit.as_str(), "contain" | "cover")
+            || w > a.width
+            || h > a.height
+            || u64::from(a.width) * u64::from(h) != u64::from(a.height) * u64::from(w)
+        {
+            return None;
+        }
+        if (w, h) == (a.width, a.height) {
+            return Some("setsar=1".into());
+        }
+        if self.request.preset.mode == "quality" {
+            return None;
+        }
+        Some(format!("vpp_amf=w={w}:h={h}:scale_type=bicubic,setsar=1"))
+    }
+
     fn encode(
         &self,
         range: Range<u64>,
         hardware: bool,
         copy: bool,
+        direct: Option<&str>,
         part: Option<&Path>,
         report: impl Fn(f64),
-    ) -> Result<()> {
-        let attempt = |accelerate| {
+    ) -> Result<bool> {
+        use graph::VideoPath;
+        let attempt = |video| {
             let mut cmd = process::command(self.ffmpeg);
             graph::compose(
                 &mut cmd,
@@ -137,10 +213,9 @@ impl Render<'_> {
                 &self.plan,
                 range.clone(),
                 self.temp,
-                accelerate,
-                copy,
+                video,
             )?;
-            if copy {
+            if matches!(video, VideoPath::Copy) {
                 cmd.args(["-c:v", "copy"]);
             } else {
                 process::encode(
@@ -148,23 +223,52 @@ impl Render<'_> {
                     &self.plan,
                     hardware,
                     self.request.preset.mode == "quality",
+                    matches!(video, VideoPath::Direct(_)),
                 );
             }
             process::output(&mut cmd, part.unwrap_or(self.output), part.is_some());
             process::run(cmd, self.cancelled, &report)
         };
-        let accelerate = hardware && !copy && cfg!(windows);
-        attempt(accelerate).or_else(|error| {
-            let message = error.to_string().to_ascii_lowercase();
-            if !accelerate
-                || !["d3d11", "hwaccel", "device setup", "hardware device"]
+        if copy {
+            return attempt(VideoPath::Copy).map(|_| false);
+        }
+        let accelerate = hardware && cfg!(windows);
+        if let Some(filters) = direct {
+            match attempt(VideoPath::Direct(filters)) {
+                Ok(()) => return Ok(true),
+                Err(e) if self.cancelled.load(Ordering::Relaxed) => return Err(e),
+                Err(e) => {
+                    let message = e.to_string().to_ascii_lowercase();
+                    if ![
+                        "d3d11",
+                        "amf",
+                        "hwaccel",
+                        "hardware device",
+                        "hwframe",
+                        "device setup",
+                        "formats supported",
+                    ]
                     .iter()
-                    .any(|s| message.contains(s))
-            {
-                return Err(error);
+                    .any(|k| message.contains(k))
+                    {
+                        return Err(e);
+                    }
+                }
             }
-            attempt(false)
-        })
+        }
+        attempt(VideoPath::Compose { accelerate })
+            .or_else(|error| {
+                let message = error.to_string().to_ascii_lowercase();
+                if !accelerate
+                    || !["d3d11", "hwaccel", "device setup", "hardware device"]
+                        .iter()
+                        .any(|s| message.contains(s))
+                {
+                    return Err(error);
+                }
+                attempt(VideoPath::Compose { accelerate: false })
+            })
+            .map(|_| false)
     }
 
     fn join(&self, manifest: String, report: impl Fn(f64)) -> Result<()> {

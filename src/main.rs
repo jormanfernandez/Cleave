@@ -6,7 +6,9 @@ mod ingest;
 mod media;
 mod model;
 mod render;
+mod storage;
 mod studio;
+mod worker;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use std::{
@@ -14,7 +16,10 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -53,7 +58,14 @@ fn stream(req: &Request, path: &Path) -> Result<Reply> {
     let mut headers = vec![
         header("Content-Type", media::mime(path)),
         header("Accept-Ranges", "bytes"),
-        header("Cache-Control", "private, max-age=600"),
+        header(
+            "Cache-Control",
+            if media::mime(path).starts_with("image/") {
+                "private, max-age=600"
+            } else {
+                "no-store"
+            },
+        ),
         header("X-Content-Type-Options", "nosniff"),
         header("Cross-Origin-Resource-Policy", "same-origin"),
     ];
@@ -97,10 +109,17 @@ fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
             field(req, "Content-Type") == Some("application/json"),
             "Formato inválido"
         );
+        let limit = if op == "export" {
+            64 * 1024 * 1024
+        } else {
+            16 * 1024 * 1024
+        };
+        ensure!(
+            req.body_length().is_some_and(|n| n <= limit),
+            "Solicitud demasiado grande"
+        );
         let mut body = Vec::new();
-        req.as_reader()
-            .take(64 * 1024 * 1024)
-            .read_to_end(&mut body)?;
+        req.as_reader().take(limit as u64).read_to_end(&mut body)?;
         let val = studio.api(op, &body)?;
         return Ok(bytes(200, "application/json", serde_json::to_vec(&val)?));
     }
@@ -128,35 +147,60 @@ fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
     };
     Ok(bytes(200, mime, data.to_vec()))
 }
+struct Permit(Arc<AtomicUsize>);
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
 fn serve(server: Server, studio: Arc<Studio>, prefix: String, host: String) -> Result<()> {
+    let active = Arc::new(AtomicUsize::new(0));
     let mut last = Instant::now();
     let origin = format!("http://{host}");
-    loop {
-        let Some(req) = server.recv_timeout(Duration::from_secs(2))? else {
-            if last.elapsed() > Duration::from_secs(110) && !studio.busy() {
-                break;
+    thread::scope(|scope| -> Result<()> {
+        loop {
+            let Some(req) = server.recv_timeout(Duration::from_secs(2))? else {
+                if last.elapsed() > Duration::from_secs(110) && !studio.busy() {
+                    break;
+                }
+                continue;
+            };
+            let Some(route) = req
+                .url()
+                .strip_prefix(&prefix)
+                .filter(|_| field(&req, "Host") == Some(host.as_str()))
+                .filter(|_| field(&req, "Origin").is_none_or(|s| s == origin))
+            else {
+                let _ = req.respond(Response::empty(404));
+                continue;
+            };
+            last = Instant::now();
+            let control = matches!(
+                route,
+                "api/job" | "api/ping" | "api/cancel" | "api/save" | "api/activate"
+            );
+            if active.load(Ordering::Acquire) >= if control { 24 } else { 16 } {
+                let _ = req.respond(bytes(
+                    503,
+                    "application/json",
+                    br#"{"error":"Cleave ocupado. Reintenta en un momento."}"#.to_vec(),
+                ));
+                continue;
             }
-            continue;
-        };
-        let Some(route) = req
-            .url()
-            .strip_prefix(&prefix)
-            .filter(|_| field(&req, "Host") == Some(host.as_str()))
-            .filter(|_| field(&req, "Origin").is_none_or(|s| s == origin))
-        else {
-            let _ = req.respond(Response::empty(404));
-            continue;
-        };
-        last = Instant::now();
-        let path = route.to_string();
-        let studio = studio.clone();
-        thread::spawn(move || {
-            let mut req = req;
-            let reply = route_request(&mut req, &path, &studio);
-            let _ = req.respond(reply);
-        });
-    }
-    Ok(())
+            active.fetch_add(1, Ordering::Relaxed);
+            let permit = Permit(active.clone());
+            let path = route.to_string();
+            let studio = studio.clone();
+            scope.spawn(move || {
+                let _permit = permit;
+                let mut req = req;
+                let reply = route_request(&mut req, &path, &studio);
+                let _ = req.respond(reply);
+            });
+        }
+        worker::stop();
+        Ok(())
+    })
 }
 fn route_request(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Reply {
     route(req, path, studio).unwrap_or_else(|e| {
@@ -184,6 +228,7 @@ fn launch(url: &str, home: &Path) -> Result<()> {
             "--disable-background-mode",
             "--disable-sync",
             "--disk-cache-size=67108864",
+            "--media-cache-size=33554432",
             "--window-size=1500,940",
         ])
         .spawn()?;
@@ -191,10 +236,14 @@ fn launch(url: &str, home: &Path) -> Result<()> {
 }
 fn run() -> Result<()> {
     let dir = env::current_exe()?.parent().unwrap().to_path_buf();
-    let bin = [dir.join("bin"), dir.clone(), dir.join("../../bin")]
-        .into_iter()
-        .find(|d| d.join("ffmpeg.exe").is_file() && d.join("ffprobe.exe").is_file())
-        .context("Faltan bin/ffmpeg.exe y bin/ffprobe.exe")?;
+    let bin = [
+        dir.join("bin"),
+        #[cfg(debug_assertions)]
+        dir.join("../../bin"),
+    ]
+    .into_iter()
+    .find(|d| d.join("ffmpeg.exe").is_file() && d.join("ffprobe.exe").is_file())
+    .context("Faltan bin/ffmpeg.exe y bin/ffprobe.exe")?;
     let home =
         PathBuf::from(env::var_os("LOCALAPPDATA").context("Falta LOCALAPPDATA")?).join("Cleave");
     #[cfg(debug_assertions)]
@@ -202,6 +251,7 @@ fn run() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or(home);
     fs::create_dir_all(&home)?;
+    storage::panic_hook(home.clone());
     let studio = Arc::new(Studio::new(bin, home.join("Proyectos"))?);
     let server = Server::http("127.0.0.1:0").map_err(|e| anyhow!(e))?;
     let host = server.server_addr().to_string();

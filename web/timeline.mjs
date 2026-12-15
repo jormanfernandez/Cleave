@@ -93,12 +93,17 @@ export function unlocked(p, list) {
 }
 /** @param {Project} p */
 export function validate(p) {
-  const tracks = new Set(p.tracks.map((t) => t.id))
+  /** @type {Map<string,Clip[]>} */
+  const tracks = new Map(p.tracks.map((t) => [t.id, []]))
   const assets = new Map(p.assets.map((a) => [a.id, a]))
-  if (p.clips.some((c) => !tracks.has(c.track))) throw Error('Pista ausente')
+  for (const c of p.clips) {
+    const lane = tracks.get(c.track)
+    if (!lane) throw Error('Pista ausente')
+    lane.push(c)
+  }
   for (const t of p.tracks) {
     let cursor = 0
-    for (const c of p.clips.filter((c) => c.track === t.id).sort((a, b) => a.start - b.start)) {
+    for (const c of (tracks.get(t.id) ?? []).sort((a, b) => a.start - b.start)) {
       if (c.start < cursor - 1e-5)
         throw Error('Ya hay un clip en ese lugar. Usá otra pista o movelo a un espacio libre.')
       if (c.start < 0 || c.offset < 0 || c.duration < 0.001 || !Number.isFinite(c.offset + end(c)))

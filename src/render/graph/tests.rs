@@ -1,0 +1,214 @@
+use super::*;
+use crate::render::{render, tests::sample};
+use std::sync::atomic::AtomicBool;
+
+const FFMPEG: &str = "bin/ffmpeg.exe";
+
+fn composed(req: &Export, temp: &Path, direct: Option<&str>) -> Result<Command> {
+    let plan = Plan::new(&req.project, &req.preset)?;
+    let mut cmd = Command::new(FFMPEG);
+    cmd.args(["-nostdin", "-v", "error", "-xerror"]);
+    compose(
+        &mut cmd,
+        req,
+        &plan,
+        0..plan.frames,
+        temp,
+        direct.map_or(VideoPath::Compose { accelerate: false }, VideoPath::Direct),
+    )?;
+    Ok(cmd)
+}
+
+#[test]
+fn changed_source_stops_before_encoding_or_copying() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.mp4");
+    fs::write(&path, b"short")?;
+    let mut req = sample();
+    let asset = &mut req.project.assets[0];
+    asset.bytes = 100;
+    asset.path = path.to_string_lossy().into_owned();
+    req.project.clips[0].duration = asset.duration;
+    let output = dir.path().join("out.mp4");
+    for encoder in ["auto", "cpu"] {
+        req.preset.encoder = encoder.into();
+        let error = render(
+            Path::new("unused"),
+            &req,
+            &output,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Cambió el tamaño"));
+        assert!(!output.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn texture_path_keeps_hardware_frames_through_the_video_output() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.mp4");
+    fs::write(&path, b"sample")?;
+    let mut req = sample();
+    req.project.assets[0].path = path.to_string_lossy().into_owned();
+    req.project.clips[0].offset = 0.125;
+    let filter = "scale_d3d11=1920:1080";
+    let cmd = composed(&req, dir.path(), Some(filter))?;
+    let args = cmd
+        .get_args()
+        .map(|a| a.to_str().unwrap())
+        .collect::<Vec<_>>();
+    assert!(args.windows(6).any(|a| a
+        == [
+            "-hwaccel",
+            "d3d11va",
+            "-hwaccel_output_format",
+            "d3d11",
+            "-extra_hw_frames",
+            "10"
+        ]));
+    assert!(args.contains(&"-noaccurate_seek") && !args.contains(&"-t"));
+    let graph = fs::read_to_string(dir.path().join("graph.txt"))?;
+    assert!(graph.contains(filter));
+    assert!(graph.contains("trim=end_frame=480"));
+    assert!(!graph.contains("yuv420p") && !graph.contains("overlay"));
+    Ok(())
+}
+
+fn variable_rate_input(temp: &Path) -> Result<Export> {
+    let source = temp.join("vfr.mp4");
+    let status = Command::new(FFMPEG)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=30:d=3",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1003:duration=3:sample_rate=48000",
+        ])
+        .args(["-vf", "select='not(between(n,9,19))'", "-fps_mode", "vfr"])
+        .args([
+            "-c:v",
+            "libx264",
+            "-threads",
+            "2",
+            "-c:a",
+            "alac",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&source)
+        .status()?;
+    assert!(status.success());
+    let mut req = sample();
+    let p = &mut req.project;
+    let mut asset = crate::media::probe(Path::new("bin"), &source)?;
+    asset.id = p.clips[0].asset.clone();
+    p.assets[0] = asset;
+    let mut audio = p.tracks[0].clone();
+    audio.id = "audio".into();
+    audio.kind = "audio".into();
+    let mut sound = p.clips[0].clone();
+    sound.id = "sound".into();
+    sound.track = audio.id.clone();
+    p.tracks.push(audio);
+    p.clips.push(sound);
+    req.preset.encoder = "cpu".into();
+    Ok(req)
+}
+
+fn stream_hashes(mut cmd: Command) -> Result<String> {
+    let result = cmd
+        .args([
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "rawvideo",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .args(["-f", "streamhash", "-hash", "sha256", "-"])
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(String::from_utf8(result.stdout)?)
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn cuts_match_visible_frames_and_exact_pcm_samples_on_a_shared_input() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut req = variable_rate_input(dir.path())?;
+    // Original frame 8 remains visible until frame 20 at 0.6667 s.
+    for (offset, sample, frames) in [
+        (0.125, 6000, "trim=start_frame=3:end_frame=6"),
+        (
+            0.400,
+            19200,
+            "trim=start_frame=8:end_frame=9,tpad=stop_mode=clone:stop=2",
+        ),
+        (1.125, 54000, "trim=start_frame=22:end_frame=25"),
+    ] {
+        for clip in &mut req.project.clips {
+            clip.offset = offset;
+            clip.duration = 0.1;
+        }
+        let actual = composed(&req, dir.path(), None)?;
+        assert_eq!(actual.get_args().filter(|arg| *arg == "-i").count(), 1);
+        let mut reference = Command::new(FFMPEG);
+        reference.args(["-v", "error", "-i"]).arg(&req.project.assets[0].path)
+            .args(["-map", "0:v:0", "-map", "0:a:0"])
+            .args(["-vf", &format!("{frames},setpts=PTS-STARTPTS")])
+            .args(["-af", &format!(
+                "aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=start_sample={sample}:end_sample={},asetpts=N/SR/TB",
+                sample + 4800
+            )]);
+        assert_eq!(
+            stream_hashes(actual)?,
+            stream_hashes(reference)?,
+            "offset {offset}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn truncated_packet_does_not_publish_a_frozen_video() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut req = variable_rate_input(dir.path())?;
+    let asset = &mut req.project.assets[0];
+    let cut = asset.bytes / 2;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&asset.path)?
+        .set_len(cut)?;
+    // Simulate an already-truncated file imported with intact faststart metadata.
+    asset.bytes = cut;
+    for clip in &mut req.project.clips {
+        clip.duration = asset.duration;
+    }
+    let output = dir.path().join("out.mp4");
+    let error = render(
+        Path::new(FFMPEG),
+        &req,
+        &output,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("FFmpeg"));
+    assert!(!output.exists());
+    Ok(())
+}

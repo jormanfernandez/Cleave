@@ -6,11 +6,15 @@ use crate::model::{Asset, Clip, Export, Track};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     ops::Range,
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[cfg(test)]
+mod tests;
 
 #[derive(PartialEq)]
 struct Input {
@@ -40,16 +44,20 @@ impl Slice {
 }
 
 #[derive(Default)]
-struct Graph {
+struct Graph<'a> {
     inputs: Vec<Input>,
     chains: Vec<String>,
     audio: Vec<String>,
     video: Option<String>,
     accelerated_input: Option<usize>,
     copied_video: Option<(usize, f64)>,
+    preroll: HashSet<usize>,
+    title_inputs: HashMap<&'a str, usize>,
+    regions: HashMap<usize, [u32; 4]>,
+    direct: Option<&'a str>,
 }
 
-impl Graph {
+impl<'a> Graph<'a> {
     fn add_input(&mut self, path: PathBuf, slice: &Slice, still: bool) -> usize {
         let input = Input {
             path,
@@ -77,6 +85,61 @@ impl Graph {
         }
         self.inputs.push(input);
         self.inputs.len() - 1
+    }
+
+    fn title_input(
+        &mut self,
+        req: &'a Export,
+        plan: &Plan,
+        clip: &'a Clip,
+        slice: &Slice,
+        temp: &Path,
+    ) -> Result<usize> {
+        let data = super::title_data(req, clip)?;
+        let id = req.titles[&clip.id].strip_prefix('@').unwrap_or(&clip.id);
+        if let Some(&index) = self.title_inputs.get(id) {
+            return Ok(index);
+        }
+        let region = req
+            .regions
+            .get(id)
+            .copied()
+            .unwrap_or([0, 0, plan.width, plan.height]);
+        let [x, y, w, h] = region;
+        ensure!(
+            w > 0
+                && h > 0
+                && w <= plan.width
+                && h <= plan.height
+                && x <= plan.width - w
+                && y <= plan.height - h
+                && [x, y, w, h].iter().all(|v| v % 2 == 0),
+            "Área de título inválida"
+        );
+        let path = write_title(data, w, h, temp, self.inputs.len())?;
+        let index = self.add_input(path, slice, true);
+        self.regions.insert(index, region);
+        self.title_inputs.insert(id, index);
+        Ok(index)
+    }
+
+    fn media_input(&mut self, asset: &Asset, slice: &Slice) -> Result<usize> {
+        let image = asset.kind == "image";
+        ensure!(
+            image || slice.offset + slice.duration <= asset.duration + 0.001,
+            "El corte supera la duración de {}",
+            asset.name
+        );
+        let path = PathBuf::from(&asset.path);
+        let metadata =
+            fs::metadata(&path).with_context(|| format!("No se encuentra {}", asset.name))?;
+        ensure!(metadata.is_file(), "No se encuentra {}", asset.name);
+        ensure!(
+            asset.bytes == 0 || metadata.len() == asset.bytes,
+            "Cambió el tamaño de {}. Volvé a importar el archivo antes de exportar",
+            asset.name
+        );
+        Ok(self.add_input(path, slice, image))
     }
 
     fn chain(&mut self, value: String) -> String {
@@ -111,30 +174,31 @@ impl Graph {
         if first >= last {
             return Ok(());
         }
-        let layer = if let Some(asset) = source {
-            visual::layer(plan, clip, asset)?
-        } else {
-            visual::Layer {
-                x: 0,
-                y: 0,
-                width: plan.width,
-                height: plan.height,
-                filters: "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuva420p,setsar=1"
-                    .into(),
+        let video = source.filter(|s| s.kind == "video");
+        if self.direct.is_some() {
+            ensure!(
+                video.is_some() && self.video.is_none() && first == 0 && last == frames,
+                "La ruta directa requiere una sola capa de video continua"
+            );
+            self.accelerated_input = Some(input);
+        }
+        let layer = match (self.direct, source) {
+            (Some(filters), _) => canvas_layer(plan, filters),
+            (None, Some(asset)) => visual::layer(plan, clip, asset)?,
+            (None, None) => {
+                let [x, y, width, height] = self.regions[&input];
+                visual::Layer {
+                    x: x.into(),
+                    y: y.into(),
+                    width,
+                    height,
+                    filters:
+                        "scale=iw:ih:out_color_matrix=bt709:out_range=tv,format=yuva420p,setsar=1"
+                            .into(),
+                }
             }
         };
-        let moving = source.is_some_and(|s| s.kind == "video");
-        // Keep only one hardware decode queue alive. Multiple 4K queues can
-        // consume VRAM even for clips that have not reached the playhead yet.
-        if source.is_some_and(|s| {
-            moving
-                && !s.hdr
-                && s.width.max(s.height) >= 1920
-                && matches!(s.codec.as_str(), "av1" | "hevc" | "h264")
-        }) {
-            self.accelerated_input.get_or_insert(input);
-        }
-        let base = moving
+        let base = video.is_some()
             && self.video.is_none()
             && first == 0
             && last == frames
@@ -143,11 +207,21 @@ impl Graph {
             && layer.width == plan.width
             && layer.height == plan.height;
         let mut filters = format!("[{input}:V:0]");
-        if moving {
-            filters.push_str(&format!(
-                "fps={:.8}:start_time=0:round=near:eof_action=pass,setpts=PTS-STARTPTS+{first},",
-                plan.fps
-            ));
+        if let Some(asset) = video {
+            // Keep one hardware decode queue even on timelines with many 4K clips.
+            if !asset.hdr
+                && asset.width.max(asset.height) >= 1920
+                && matches!(asset.codec.as_str(), "av1" | "hevc" | "h264")
+            {
+                self.accelerated_input.get_or_insert(input);
+            }
+            if self.inputs[input].offset_us > 0 {
+                self.preroll.insert(input);
+            }
+            filters.push_str(&cadence(plan, slice, asset.fps, first, last));
+            if !layer.filters.is_empty() {
+                filters.push(',');
+            }
         }
         filters.push_str(&layer.filters);
         // A continuous base clip avoids compositing over a full-resolution black canvas.
@@ -210,9 +284,13 @@ impl Graph {
             let frames = range.end - range.start;
             let video = self.background(plan, frames);
             // Layer inputs can outlast the final frame of the timeline.
-            self.chains.push(format!(
-                "{video}trim=end_frame={frames},format=yuv420p[vout]"
-            ));
+            let format = if self.direct.is_some() {
+                ""
+            } else {
+                ",format=yuv420p"
+            };
+            self.chains
+                .push(format!("{video}trim=end_frame={frames}{format}[vout]"));
             at(range.end) - at(range.start)
         };
         let mix = match self.audio.len() {
@@ -233,15 +311,22 @@ impl Graph {
     fn apply(&self, cmd: &mut Command, temp: &Path, accelerate: bool) -> Result<()> {
         for (index, input) in self.inputs.iter().enumerate() {
             cmd.args(["-protocol_whitelist", "file"]);
-            if accelerate && self.accelerated_input == Some(index) {
+            if (accelerate || self.direct.is_some()) && self.accelerated_input == Some(index) {
                 cmd.args(["-hwaccel", "d3d11va"]);
+                if self.direct.is_some() {
+                    cmd.args(["-hwaccel_output_format", "d3d11", "-extra_hw_frames", "10"]);
+                }
             } else {
                 cmd.args(["-threads", if self.inputs.len() > 2 { "3" } else { "0" }]);
             }
             if input.offset_us > 0 {
                 cmd.args(["-ss", &format!("{}us", input.offset_us)]);
             }
-            if input.duration_us > 0 && !self.copied_video.is_some_and(|(i, _)| i == index) {
+            if self.preroll.contains(&index) {
+                // -t would include the pre-roll and can truncate the requested tail.
+                // trim / atrim bound each branch of this input instead.
+                cmd.arg("-noaccurate_seek");
+            } else if input.duration_us > 0 && !self.copied_video.is_some_and(|(i, _)| i == index) {
                 cmd.args(["-t", &format!("{}us", input.duration_us)]);
             }
             cmd.arg("-i").arg(&input.path);
@@ -258,17 +343,33 @@ impl Graph {
     }
 }
 
-fn write_title(
-    req: &Export,
-    plan: &Plan,
-    clip: &Clip,
-    temp: &Path,
-    index: usize,
-) -> Result<PathBuf> {
-    let data = req
-        .titles
-        .get(&clip.id)
-        .context("Falta la imagen del título")?;
+fn canvas_layer(plan: &Plan, filters: &str) -> visual::Layer {
+    visual::Layer {
+        x: 0,
+        y: 0,
+        width: plan.width,
+        height: plan.height,
+        filters: filters.into(),
+    }
+}
+
+fn cadence(plan: &Plan, slice: &Slice, source_fps: f64, first: u64, last: u64) -> String {
+    let delta = (plan.time(first) - slice.start).max(0.);
+    let source_frame = (slice.offset + delta) * source_fps;
+    // Preserve coarse-timestamp CFR streams (e.g. 30 fps in millisecond ticks).
+    // Between frames, keep the frame already visible at each sampling instant.
+    let round = if source_fps == plan.fps && (source_frame - source_frame.round()).abs() < 1e-6 {
+        "near"
+    } else {
+        "up"
+    };
+    format!(
+        "fps={:.8}:start_time={delta:.9}:round={round}:eof_action=pass,trim=end_frame={},setpts=PTS-STARTPTS+{first}",
+        plan.fps, last - first
+    )
+}
+
+fn write_title(data: &str, width: u32, height: u32, temp: &Path, index: usize) -> Result<PathBuf> {
     let png = STANDARD
         .decode(data)
         .context("Título con codificación inválida")?;
@@ -276,13 +377,20 @@ fn write_title(
         png.starts_with(b"\x89PNG\r\n\x1a\n")
             && png.len() > 24
             && &png[12..16] == b"IHDR"
-            && png[16..20] == plan.width.to_be_bytes()
-            && png[20..24] == plan.height.to_be_bytes(),
+            && png[16..20] == width.to_be_bytes()
+            && png[20..24] == height.to_be_bytes(),
         "El tamaño del título no coincide con el de la exportación"
     );
     let path = temp.join(format!("title{index}.png"));
     fs::write(&path, png)?;
     Ok(path)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum VideoPath<'a> {
+    Copy,
+    Direct(&'a str),
+    Compose { accelerate: bool },
 }
 
 pub(super) fn compose(
@@ -291,19 +399,25 @@ pub(super) fn compose(
     plan: &Plan,
     range: Range<u64>,
     temp: &Path,
-    accelerate: bool,
-    copy: bool,
+    video: VideoPath<'_>,
 ) -> Result<()> {
     let p = &req.project;
-    let mut graph = Graph::default();
+    let (accelerate, direct) = match video {
+        VideoPath::Copy => (false, None),
+        VideoPath::Direct(filters) => (true, Some(filters)),
+        VideoPath::Compose { accelerate } => (accelerate, None),
+    };
+    let mut graph = Graph {
+        direct,
+        ..Graph::default()
+    };
     for track in p.tracks.iter().rev().filter(|t| !t.muted) {
         for clip in p.clips.iter().filter(|c| c.track == track.id) {
             let Some(slice) = Slice::new(plan, clip, &range) else {
                 continue;
             };
             if track.kind == "text" {
-                let path = write_title(req, plan, clip, temp, graph.inputs.len())?;
-                let input = graph.add_input(path, &slice, true);
+                let input = graph.title_input(req, plan, clip, &slice, temp)?;
                 graph.add_visual(plan, range.end - range.start, &slice, input, None, clip)?;
                 continue;
             }
@@ -312,22 +426,14 @@ pub(super) fn compose(
                 .iter()
                 .find(|a| a.id == clip.asset)
                 .context("Falta un archivo en la biblioteca")?;
-            let is_image = asset.kind == "image";
-            ensure!(
-                is_image || slice.offset + slice.duration <= asset.duration + 0.001,
-                "El corte supera la duración de {}",
-                asset.name
-            );
-            let path = PathBuf::from(&asset.path);
-            ensure!(path.is_file(), "No se encuentra {}", asset.name);
-            let input = graph.add_input(path, &slice, is_image);
+            let input = graph.media_input(asset, &slice)?;
             if track.kind == "audio" {
                 graph.add_audio(&slice, input, clip, track, asset)?;
-            } else if copy {
+            } else if matches!(video, VideoPath::Copy) {
                 graph.copied_video = Some((input, asset.duration));
             } else {
                 ensure!(
-                    track.kind == "video" && (asset.kind == "video" || is_image),
+                    track.kind == "video" && matches!(asset.kind.as_str(), "video" | "image"),
                     "Tipo de pista incompatible"
                 );
                 graph.add_visual(
