@@ -45,7 +45,9 @@ pub(super) fn encode(cmd: &mut Command, plan: &Plan, hardware: bool, quality: bo
         (false, "hevc") => "libx265",
         (false, _) => "libx264",
     };
-    cmd.args(["-c:v", encoder]);
+    // The filter graph already emits the project cadence. A second CFR pass
+    // can duplicate trailing frames after overlays on variable-rate footage.
+    cmd.args(["-c:v", encoder, "-fps_mode:v", "passthrough"]);
     if hardware {
         cmd.args([
             "-quality",

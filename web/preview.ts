@@ -1,5 +1,6 @@
 import type { Asset, Clip, Project, Track } from './types'
 import { clamp, end, fps, length } from './timeline.mjs'
+import { pictureRect, titleLayout } from './geometry'
 
 export interface PreviewHost {
   project: () => Project
@@ -31,12 +32,7 @@ function drawPicture(ctx: Context, clip: Clip, image: Picture) {
   const sw = w * (1 - left - right)
   const sh = h * (1 - top - bottom)
   if (sw <= 0 || sh <= 0) return
-  const fit = clip.fit === 'cover' ? Math.max : Math.min
-  const scale = fit(width / sw, height / sh) * clip.zoom
-  const dw = sw * scale,
-    dh = sh * scale
-  const x = clip.x * width - dw / 2,
-    y = clip.y * height - dh / 2
+  const { left: x, top: y, width: dw, height: dh } = pictureRect(clip, { width: w, height: h }, ctx.canvas)
   const blur = (clip.blur * Math.min(width, height)) / 1080
   const look = looks[clip.filter] || ''
   ctx.filter = blur ? (look ? look + ' ' : '') + 'blur(' + blur + 'px)' : look || 'none'
@@ -46,22 +42,15 @@ function drawPicture(ctx: Context, clip: Clip, image: Picture) {
 
 function drawTitle(ctx: Context, clip: Clip) {
   if (!clip.text) return
-  const { width, height } = ctx.canvas
-  const size = (clip.size * Math.min(width, height) * clip.zoom) / 100
-  const lines = clip.text.split(/\r?\n/)
-  const lineHeight = size * 1.2
-  const x = clip.x * width
-  const top = clip.y * height - (lineHeight * lines.length) / 2
-  ctx.font = 'bold ' + size + 'px "Segoe UI", sans-serif'
+  const { bounds, size, lines, lineHeight, padY } = titleLayout(clip, ctx.canvas, ctx)
+  const x = clip.x * ctx.canvas.width
+  const top = bounds.top + padY
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   if (clip.box) {
-    let w = 0
-    for (const line of lines) w = Math.max(w, ctx.measureText(line).width)
-    w += size * 0.72
     ctx.fillStyle = 'rgba(0,0,0,0.70)'
     ctx.beginPath()
-    ctx.roundRect(x - w / 2, top - size * 0.12, w, lineHeight * lines.length + size * 0.24, size * 0.16)
+    ctx.roundRect(bounds.left, bounds.top, bounds.width, bounds.height, size * 0.16)
     ctx.fill()
   }
   ctx.fillStyle = clip.color
@@ -288,6 +277,7 @@ export class Preview {
   private moving = false
   private painted = -1
   private precise = true
+  private draft?: Clip
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -300,6 +290,12 @@ export class Preview {
 
   get playing() {
     return this.running
+  }
+
+  showDraft(clip?: Clip) {
+    this.draft = clip
+    this.painted = -1
+    this.redraw()
   }
 
   sourceFrame(id: string) {
@@ -427,7 +423,9 @@ export class Preview {
     this.painted = frame
     this.ctx.fillStyle = '#000'
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
-    for (const { clip, input } of this.layers) {
+    for (const layer of this.layers) {
+      const { input } = layer
+      const clip = this.draft?.id === layer.clip.id ? this.draft : layer.clip
       if (input) input.player.draw(this.ctx, clip)
       else drawTitle(this.ctx, clip)
     }

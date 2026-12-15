@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod clipboard;
+mod ingest;
 mod media;
 mod model;
 mod render;
@@ -71,9 +73,24 @@ fn stream(req: &Request, path: &Path) -> Result<Reply> {
     )
     .boxed())
 }
+fn upload(req: &mut Request, studio: &Studio) -> Result<Reply> {
+    ensure!(
+        field(req, "Content-Type") == Some("application/octet-stream"),
+        "Formato inválido"
+    );
+    let name = field(req, "X-Cleave-Name")
+        .context("Falta el nombre")?
+        .to_owned();
+    let len = req.body_length().context("Falta el tamaño")?;
+    let asset = studio.upload(&name, len, req.as_reader())?;
+    Ok(bytes(200, "application/json", serde_json::to_vec(&asset)?))
+}
 fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
     if req.method() == &Method::Post {
         let op = path.strip_prefix("api/").context("Operación inválida")?;
+        if op == "upload" {
+            return upload(req, studio);
+        }
         ensure!(
             field(req, "Content-Type") == Some("application/json"),
             "Formato inválido"
@@ -98,6 +115,8 @@ fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
         "style.css" => ("text/css", include_bytes!("../web/style.css")),
         "cleave.ico" => ("image/x-icon", include_bytes!("../web/cleave.ico")),
         "tracks.css" => ("text/css", include_bytes!("../web/tracks.css")),
+        "quick.css" => ("text/css", include_bytes!("../web/quick.css")),
+        "handles.css" => ("text/css", include_bytes!("../web/handles.css")),
         _ => {
             let (kind, id) = path.split_once('/').context("Recurso inválido")?;
             let a = studio.asset(id)?;

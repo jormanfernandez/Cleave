@@ -7,6 +7,8 @@
     <link rel="icon" href="cleave.ico" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="tracks.css" />
+    <link rel="stylesheet" href="handles.css" />
+    <link rel="stylesheet" href="quick.css" />
     <script defer src="app.js"></script>
   </head>
   <body>
@@ -40,7 +42,9 @@
           ><button id="tabNotes"><i data-i="NotebookPen"></i>Notas</button>
         </div>
         <section id="media">
-          <button id="import" class="border"><i data-i="Plus"></i>Importar archivos</button>
+          <button id="import" class="border" title="Importar archivos (Ctrl + I) o pegar con Ctrl + V">
+            <i data-i="Plus"></i>Importar archivos
+          </button>
           <div id="assets"></div>
           <div class="foot" id="foot"></div>
         </section>
@@ -55,11 +59,23 @@
       </aside>
       <section class="panel monitor">
         <div class="monitor-bar">
-          <span class="eyebrow">Vista previa</span><span class="grow"></span><span id="spec"></span
+          <span class="eyebrow">Vista previa</span>
+          <div id="modes" hidden>
+            <button id="sizeMode" title="Cambiar tamaño · Esquinas proporcionales, Mayús para liberar">
+              <i data-i="Scaling"></i><span>Tamaño</span>
+            </button>
+            <button id="cropMode" title="Recortar con los bordes o las esquinas">
+              <i data-i="Crop"></i><span>Recortar</span>
+            </button>
+          </div>
+          <span class="grow"></span><span id="spec"></span>
+          <button id="takeFrame" title="Extraer fotograma original a Medios (F)">
+            <i data-i="Camera"></i></button
           ><button id="fullscreen" title="Pantalla completa"><i data-i="Maximize"></i></button>
         </div>
         <div id="stage">
           <canvas id="screen" width="960" height="540"></canvas>
+          <div id="selection" hidden></div>
           <div id="empty">
             <svg viewBox="0 0 170 96" class="reel" aria-hidden="true">
               <g fill="#171d24" stroke="#35434b">

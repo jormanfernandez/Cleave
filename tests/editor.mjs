@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import assert from 'node:assert/strict'
+import { testDirect } from './direct.mjs'
 
 mkdirSync('.local', { recursive: true })
 const dir = mkdtempSync(resolve('.local', 'ui-'))
@@ -35,6 +36,8 @@ if (!existsSync(source)) {
 const original = statSync(source)
 const music = join(dir, 'audio.wav')
 const still = join(dir, 'imagen.png')
+const short = join(dir, 'clip corto.mp4')
+run('ffmpeg', ['-f', 'lavfi', '-i', 'color=c=red:s=160x90:d=1', '-c:v', 'libx264', short])
 run('ffmpeg', ['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1.2', music])
 run('ffmpeg', ['-f', 'lavfi', '-i', 'color=c=0x148B83:s=512x384', '-frames:v', '1', still])
 console.log('Test artifacts', dir)
@@ -43,6 +46,8 @@ const child = spawn(resolve('target/debug/cleave.exe'), ['--server'], {
   env: {
     ...process.env,
     CLEAVE_TEST_HOME: dir,
+    CLEAVE_TEST_CLIPBOARD: still,
+    CLEAVE_TEST_FRAME_OUTPUT: join(dir, 'captura.png'),
     CLEAVE_TEST_OUTPUT: output,
     CLEAVE_FIXTURES: [source, music, still].join(';'),
   },
@@ -183,6 +188,7 @@ try {
   assert.equal(stored.clips.find((c) => !c.asset).text, 'Cleave · prueba en vertical')
   assert.equal(stored.clips.find((c) => c.filter === 'vivid').crop[0], 0.03)
   assert.equal(statSync(source).mtimeMs, original.mtimeMs)
+  await testDirect({ page, dir, click, change, shot, music, still, short, run })
   assert.deepEqual(errors, [])
   console.log('Editor OK')
 } catch (e) {

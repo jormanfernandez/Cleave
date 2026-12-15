@@ -28,3 +28,12 @@ En Windows 11 con Radeon RX 9070 XT se inspeccionaron cinco MP4 de Adrenalin, to
 ## Límites y próximos controles
 
 La vista previa de color y desenfoque usa filtros del navegador. El resultado de FFmpeg puede variar ligeramente. La salida HDR no está implementada. Un proyecto conserva rutas absolutas y no empaqueta sus medios. Si se cambia la ubicación de una fuente hace falta restaurarla. Antes de ampliar el soporte de formatos conviene repetir las pruebas con metraje HDR, orientación por metadatos y sesiones largas con muchos clips superpuestos.
+
+## Versión 0.2 · Edición sobre el lienzo
+
+- `web/geometry.ts` comparte las medidas de imagen y título entre el monitor y la selección. Los bordes ajustan un eje. Las esquinas mantienen la proporción salvo con Mayús en imágenes y videos. Durante el gesto se dibuja un borrador y se registra una sola edición al soltar. Esc cancela.
+- El modelo conserva `zoom` y admite dos factores opcionales, `stretchX` y `stretchY`, con valor inicial 1. Los proyectos anteriores se abren sin migración. El render escala cada eje antes de superponer y descarta la copia directa del flujo si cambia cualquiera de los dos factores.
+- `web/handles.ts` implementa el recorte directo y la edición de texto. `web/quick.ts` cambia el menú según el tipo de clip y el lugar del clic. Se mantiene el inspector lateral. El arrastre prepara la inserción en una copia, valida enlaces, bloqueos y colisiones y aplica el conjunto de una vez.
+- Al pegar desde el Explorador, `src/clipboard.rs` contrasta los archivos del evento con los de Windows. Si no hay coincidencia completa, `src/ingest.rs` recibe los bytes de cada archivo en flujo. Los medios generados se conservan fuera de la caché de previsualización. El fotograma se extrae de la fuente usando el tiempo del cabezal, el inicio del clip y su desplazamiento dentro del original.
+- La exportación limita el grafo al número de fotogramas del montaje y mantiene la cadencia del grafo en FFmpeg. Una prueba con video AV1 4K a 60 fps, lienzo vertical, recorte y siete títulos pasó de 1220 a 1218 fotogramas, con audio y video de 20,300 segundos. La captura de fuente dio un PNG de 3840 × 2160.
+- Pasaron 24 pruebas de línea de tiempo, 18 de Rust y el recorrido de Edge. El recorrido usa eventos de pegado con archivos reales y rutas de prueba, sin reemplazar el portapapeles del usuario. El selector de destino de PNG se reemplaza por una ruta de prueba en la compilación de depuración.

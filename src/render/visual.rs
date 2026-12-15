@@ -50,6 +50,8 @@ pub(super) fn layer(plan: &Plan, clip: &Clip, asset: &Asset) -> Result<Layer> {
     );
     ensure!(
         (0.05..=10.).contains(&clip.zoom)
+            && (0.001..=100.).contains(&clip.stretch_x)
+            && (0.001..=100.).contains(&clip.stretch_y)
             && (0.0..=1.).contains(&clip.x)
             && (0.0..=1.).contains(&clip.y),
         "Posición o zoom fuera de rango"
@@ -70,8 +72,22 @@ pub(super) fn layer(plan: &Plan, clip: &Clip, asset: &Asset) -> Result<Layer> {
             "cover" => scale_x.max(scale_y),
             _ => bail!("Ajuste de encuadre inválido"),
         };
-    let x = axis(asset.width, plan.width, *left, *right, clip.x, scale);
-    let y = axis(asset.height, plan.height, *top, *bottom, clip.y, scale);
+    let x = axis(
+        asset.width,
+        plan.width,
+        *left,
+        *right,
+        clip.x,
+        scale * clip.stretch_x,
+    );
+    let y = axis(
+        asset.height,
+        plan.height,
+        *top,
+        *bottom,
+        clip.y,
+        scale * clip.stretch_y,
+    );
     ensure!(
         x.scaled <= 16384 && y.scaled <= 16384 && x.scaled * y.scaled <= 64_000_000,
         "Zoom excesivo para este recorte"

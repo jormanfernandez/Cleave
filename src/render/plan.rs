@@ -114,6 +114,8 @@ impl Plan {
             && c.x == 0.5
             && c.y == 0.5
             && c.zoom == 1.
+            && c.stretch_x == 1.
+            && c.stretch_y == 1.
             && c.crop == [0.; 4]
             && matches!(c.fit.as_str(), "contain" | "cover")
     }

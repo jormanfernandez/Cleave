@@ -9,6 +9,11 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const EXTENSIONS: &[&str] = &[
+    "mp4", "mov", "m4v", "mkv", "webm", "avi", "png", "jpg", "jpeg", "bmp", "webp", "mp3", "m4a",
+    "wav", "aac", "ogg", "opus", "flac",
+];
+
 pub fn command(path: &Path) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(path);
@@ -31,6 +36,21 @@ fn rate(v: &Value) -> Option<f64> {
     let (n, d) = v.as_str()?.split_once('/')?;
     let fps = n.parse::<f64>().ok()? / d.parse::<f64>().ok()?;
     (1.0..=240.0).contains(&fps).then_some(fps)
+}
+
+fn is_image(path: &Path, codec: &str) -> Result<bool> {
+    let extension = ext(path);
+    let valid = match extension.as_str() {
+        "png" => matches!(codec, "png" | "apng"),
+        "bmp" | "webp" => codec == extension,
+        "jpeg" | "jpg" => codec == "mjpeg",
+        _ => return Ok(false),
+    };
+    ensure!(
+        valid,
+        "El contenido no corresponde a la extensión de la imagen"
+    );
+    Ok(true)
 }
 
 pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
@@ -69,14 +89,25 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
             bitrate: number(&a["bit_rate"]) as u64,
         })
         .collect();
-    let image = matches!(ext(path).as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp");
+    let first = v.unwrap_or(&Value::Null);
+    let width = number(&first["width"]) as u32;
+    let height = number(&first["height"]) as u32;
+    let codec = first["codec_name"]
+        .as_str()
+        .or_else(|| audio.first().map(|a| a.codec.as_str()))
+        .unwrap_or("");
+    let image = is_image(path, codec)?;
     let kind = match (v.is_some(), image, audio.is_empty()) {
         (true, true, _) => "image",
         (true, _, _) => "video",
         (false, _, false) => "audio",
         _ => bail!("Sin video ni audio compatible"),
     };
-    let first = v.unwrap_or(&Value::Null);
+    // FFprobe can report success and an inferred codec for a broken image.
+    ensure!(
+        !codec.is_empty() && (kind == "audio" || (width > 0 && height > 0)),
+        "Formato dañado o incompatible"
+    );
     let duration = number(&doc["format"]["duration"]).max(number(&first["duration"]));
     ensure!(image || duration > 0.0, "Duración desconocida");
     let bitrate = number(&first["bit_rate"]) as u64;
@@ -90,13 +121,9 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
             .to_string_lossy()
             .into_owned(),
         kind: kind.into(),
-        width: number(&first["width"]) as u32,
-        height: number(&first["height"]) as u32,
-        codec: first["codec_name"]
-            .as_str()
-            .or_else(|| audio.first().map(|a| a.codec.as_str()))
-            .unwrap_or("")
-            .into(),
+        width,
+        height,
+        codec: codec.into(),
         bitrate: if kind == "video" && bitrate == 0 {
             total.saturating_sub(audio.iter().map(|a| a.bitrate).sum())
         } else if kind == "audio" {
@@ -121,11 +148,49 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
     })
 }
 
-fn ext(path: &Path) -> String {
+pub fn ext(path: &Path) -> String {
     path.extension()
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase()
+}
+
+pub fn write_frame(bin: &Path, source: &Asset, time: f64, target: &fs::File) -> Result<()> {
+    ensure!(
+        source.kind == "video",
+        "Elegí un video para extraer un fotograma"
+    );
+    ensure!(
+        (0.0..source.duration).contains(&time),
+        "Tiempo fuera del video"
+    );
+    ensure!(Path::new(&source.path).is_file(), "Falta el video original");
+
+    // Keep the pre-roll after seeking. Rounding PTS up makes the sample at
+    // zero select the last frame at or before the requested instant, even at VFR.
+    let result = command(&bin.join("ffmpeg.exe"))
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file"])
+        .args(["-ss", &format!("{time:.6}"), "-noaccurate_seek", "-i"])
+        .arg(&source.path)
+        .args(["-map", "0:V:0", "-vf", "fps=1:start_time=0:round=up"])
+        .args([
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .stdout(target.try_clone()?)
+        .output()
+        .context("No se pudo iniciar FFmpeg")?;
+    ensure!(
+        result.status.success() && target.metadata()?.len() > 0,
+        "No se pudo extraer el fotograma de {}",
+        source.name
+    );
+    Ok(())
 }
 
 pub fn mime(path: &Path) -> &'static str {

@@ -34,6 +34,8 @@ export interface Clip {
   x: number
   y: number
   zoom: number
+  stretchX?: number
+  stretchY?: number
   fit: 'contain' | 'cover'
   crop: number[]
   filter: string

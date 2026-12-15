@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust)
+param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust, [switch]$PrepareOnly, [switch]$NoInstall)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -66,6 +66,7 @@ try {
     Install-CleaveMedia
     pnpm install --frozen-lockfile --ignore-scripts
     Assert-CleaveCommand 'pnpm install'
+    if ($PrepareOnly) { return }
     pnpm run ui
     Assert-CleaveCommand 'TypeScript'
     if ($Test) {
@@ -80,6 +81,7 @@ try {
     }
     cargo build --release --locked
     Assert-CleaveCommand 'Cargo release'
+    if ($NoInstall) { return }
     Copy-Item -LiteralPath target/release/cleave.exe -Destination Cleave.exe -Force
     if ($Shortcut) { New-CleaveShortcut }
     Write-Output "Listo en $root\Cleave.exe"

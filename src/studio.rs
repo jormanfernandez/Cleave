@@ -1,5 +1,5 @@
 use crate::{
-    media,
+    clipboard, ingest, media,
     model::{Asset, Export, Job, Project},
     render,
 };
@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -20,6 +20,7 @@ use std::{
 pub struct Studio {
     pub bin: PathBuf,
     root: PathBuf,
+    media_dir: PathBuf,
     known: Mutex<HashMap<String, Asset>>,
     pub cache: media::Cache,
     job: Mutex<Job>,
@@ -49,10 +50,12 @@ fn job(state: &str, msg: &str, output: &str) -> Job {
 
 impl Studio {
     pub fn new(bin: PathBuf, root: PathBuf) -> Result<Self> {
+        let home = root.parent().context("Carpeta de proyectos inválida")?;
         fs::create_dir_all(&root)?;
         Ok(Self {
             bin,
-            cache: media::Cache::new(root.parent().unwrap())?,
+            cache: media::Cache::new(home)?,
+            media_dir: home.join("Medios"),
             root,
             known: Default::default(),
             job: Mutex::new(job("idle", "", "")),
@@ -134,15 +137,19 @@ impl Studio {
             .cloned()
             .context("Archivo desconocido")
     }
-    fn import(&self) -> Result<Value> {
+    fn register(&self, asset: Asset) -> Asset {
+        self.known
+            .lock()
+            .unwrap()
+            .insert(asset.id.clone(), asset.clone());
+        asset
+    }
+    fn import(&self, paths: Vec<PathBuf>) -> Result<Value> {
         let mut assets = Vec::new();
         let mut errors = Vec::new();
-        for path in pick_files() {
+        for path in paths {
             match media::probe(&self.bin, &path) {
-                Ok(a) => {
-                    self.known.lock().unwrap().insert(a.id.clone(), a.clone());
-                    assets.push(a)
-                }
+                Ok(a) => assets.push(self.register(a)),
                 Err(e) => errors.push(format!(
                     "{} · {e}",
                     path.file_name().unwrap_or_default().to_string_lossy()
@@ -150,6 +157,24 @@ impl Studio {
             }
         }
         Ok(json!({"assets":assets,"errors":errors}))
+    }
+    pub fn upload(&self, name: &str, len: usize, input: &mut dyn Read) -> Result<Asset> {
+        let asset = ingest::upload(&self.bin, &self.media_dir, name, len, input)?;
+        Ok(self.register(asset))
+    }
+    fn frame(&self, req: ingest::Frame) -> Result<Value> {
+        let source = self.asset(&req.id)?;
+        let image = ingest::frame(&self.bin, &self.media_dir, &source, req.time)?;
+        Ok(json!(self.register(image)))
+    }
+    fn save_frame(&self, req: ingest::SaveFrame) -> Result<Value> {
+        let asset = self.asset(&req.id)?;
+        let source = ingest::stored_png(&self.media_dir, &asset)?;
+        let Some(path) = pick_frame_destination(&asset.name) else {
+            return Ok(Value::Null);
+        };
+        ingest::save_copy(source, &path)?;
+        Ok(json!(path.to_string_lossy()))
     }
     fn start(self: &Arc<Self>, mut req: Export) -> Result<Value> {
         ensure!(!self.busy(), "Ya hay una exportación activa");
@@ -198,7 +223,16 @@ impl Studio {
             "list" => self.library(),
             "open" => self.open(&serde_json::from_slice::<String>(body)?),
             "save" => self.save(serde_json::from_slice(body)?),
-            "import" => self.import(),
+            "import" => self.import(pick_files()),
+            "paste" => {
+                let req: clipboard::Paste = serde_json::from_slice(body)?;
+                match req.paths() {
+                    Some(paths) => self.import(paths),
+                    None => Ok(Value::Null),
+                }
+            }
+            "frame" => self.frame(serde_json::from_slice(body)?),
+            "save-frame" => self.save_frame(serde_json::from_slice(body)?),
             "peaks" => {
                 let req: media::PeakRequest = serde_json::from_slice(body)?;
                 let asset = self.asset(&req.id)?;
@@ -241,15 +275,31 @@ fn pick_files() -> Vec<PathBuf> {
     }
     rfd::FileDialog::new()
         .set_title("Importar a Cleave")
-        .add_filter(
-            "Multimedia",
-            &[
-                "mp4", "mov", "m4v", "mkv", "webm", "avi", "png", "jpg", "jpeg", "bmp", "webp",
-                "mp3", "m4a", "wav", "aac", "ogg", "opus", "flac",
-            ],
-        )
+        .add_filter("Multimedia", media::EXTENSIONS)
         .pick_files()
         .unwrap_or_default()
+}
+#[cfg(windows)]
+fn pick_frame_destination(name: &str) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        if let Some(path) = std::env::var_os("CLEAVE_TEST_FRAME_OUTPUT") {
+            return (!path.is_empty()).then(|| PathBuf::from(path).with_extension("png"));
+        }
+        if std::env::var_os("CLEAVE_TEST_HOME").is_some() {
+            return None;
+        }
+    }
+    let file = rfd::FileDialog::new()
+        .set_title("Guardar fotograma con un nombre nuevo")
+        .add_filter("Imagen PNG", &["png"])
+        .set_file_name(name)
+        .save_file()?;
+    Some(file.with_extension("png"))
+}
+#[cfg(not(windows))]
+fn pick_frame_destination(_: &str) -> Option<PathBuf> {
+    None
 }
 #[cfg(windows)]
 fn pick_destination(name: &str) -> Option<PathBuf> {

@@ -3,6 +3,9 @@ import * as T from './timeline.mjs'
 import { Tracks } from './tracks'
 import { Preview } from './preview'
 import { Inspector } from './inspector'
+import { Handles } from './handles'
+import { bindQuickMenu } from './quick'
+import { extractFrame, onPaste, savePngButton, type Batch } from './transfer'
 import { cropEditor } from './crop'
 import { Projects } from './projects'
 import { exporting, showExport } from './export'
@@ -53,6 +56,7 @@ const preview = new Preview(canvas, {
   notify,
   state: (playing) => {
     $('play').innerHTML = icon(playing ? 'Pause' : 'Play')
+    handles.update()
   },
   url: (a, s) => (s === undefined ? 'media/' : 'audio-' + s + '/') + a.id,
   proxy: async (a) => {
@@ -60,11 +64,23 @@ const preview = new Preview(canvas, {
     return 'proxy/' + a.id
   },
 })
-const inspector = new Inspector({ project: current, clip, edit, action, live: () => preview.refresh() })
+const handles = new Handles({ project: current, clip, time: () => time, select, edit, preview })
+const inspector = new Inspector({
+  project: current,
+  clip,
+  edit,
+  action,
+  live: () => {
+    preview.refresh()
+    handles.update()
+  },
+})
 
 function select(id: string) {
   selected = id
   inspector.show(id ? 'clip' : 'project')
+  tracks.syncSelection()
+  handles.update()
 }
 function load(project: Project) {
   preview.pause()
@@ -110,6 +126,7 @@ function tick(t: number) {
   time = t
   if (document.activeElement !== input('position')) input('position').value = clock(t)
   tracks.tick(t)
+  if (!preview.playing) handles.update()
 }
 function seek(t: number) {
   preview.pause()
@@ -118,17 +135,18 @@ function seek(t: number) {
 function resize() {
   const stage = $('stage'),
     r = T.aspect(p)
-  const width = Math.max(1, Math.min(stage.clientWidth - 12, (stage.clientHeight - 12) * r))
+  const width = Math.max(1, Math.min(stage.clientWidth - 32, (stage.clientHeight - 32) * r))
   const scale = Math.min(window.devicePixelRatio, 1600 / width, (1000 * r) / width)
   const w = Math.round(width * scale),
     h = Math.round((width * scale) / r)
   if (w !== canvas.width || h !== canvas.height) {
     canvas.width = w
     canvas.height = h
-    canvas.style.width = width + 'px'
-    canvas.style.height = width / r + 'px'
     preview.refresh()
   }
+  canvas.style.width = width + 'px'
+  canvas.style.height = width / r + 'px'
+  handles.update()
 }
 function render() {
   if (!clip()) selected = ''
@@ -137,6 +155,7 @@ function render() {
   input('notes').value = p.notes
   button('undo').disabled = !before.length
   button('redo').disabled = !after.length
+  button('takeFrame').disabled = !p.assets.some((a) => a.kind === 'video') || capturing
   const has = p.clips.length > 0
   for (const id of ['export', 'play', 'home', 'end', 'next', 'prev']) button(id).disabled = !has
   $('duration').textContent = clock(T.length(p))
@@ -204,41 +223,81 @@ function renderMedia() {
       <button class="append" title="Agregar al final">${icon('ArrowRightToLine')} Al final</button></div></div>`
     card.querySelector<HTMLButtonElement>('.here')!.onclick = () => add(a, T.frame(p, time))
     card.querySelector<HTMLButtonElement>('.append')!.onclick = () => add(a, T.length(p))
+    savePngButton(a, card.querySelector<HTMLElement>('.meta')!)
     $('assets').append(card)
   }
 }
-function add(a: Asset | null, start: number, track = '') {
+function add(a: Asset | null, start: number) {
   preview.pause()
   edit(() => {
-    selected = T.insert(p, a, start, track).id
+    selected = T.insert(p, a, start).id
   })
   if (selected) {
     seek(start)
     inspector.show('clip')
   }
 }
-async function ingest() {
-  if (button('import').disabled) return
+let capturing = false
+async function capture() {
+  if (capturing) return
   preview.pause()
-  button('import').disabled = button('start').disabled = true
-  $('foot').textContent = 'Leyendo metadatos…'
+  const origin = p.id
+  button('takeFrame').disabled = capturing = true
   try {
-    const { assets, errors } = await api<{ assets: Asset[]; errors: string[] }>('import')
-    if (assets.length) {
-      const first = !p.clips.length
-      edit(() => {
-        for (const a of assets) if (!p.assets.some((b) => b.path === a.path)) p.assets.push(a)
-        if (first) {
-          const a = p.assets.find((b) => b.path === assets[0].path)!
-          selected = T.insert(p, a, 0).id
-          if (p.name === 'Sin título') p.name = a.name.replace(/\.[^.]+$/, '')
-        }
-      })
-      if (first) {
-        seek(0)
-        inspector.show('clip')
+    const asset = await extractFrame(p, selected, time)
+    if (p.id !== origin) return notify('El fotograma se guardó en ' + asset.path)
+    edit(() => p.assets.push(asset))
+    mediaTab(true)
+    $('assets').lastElementChild?.scrollIntoView({ block: 'nearest' })
+    notify(`Fotograma de ${asset.width} × ${asset.height} agregado a Medios. Usá Guardar PNG para copiarlo.`)
+  } catch (e) {
+    notify(e)
+  } finally {
+    capturing = false
+    button('takeFrame').disabled = !p.assets.some((a) => a.kind === 'video')
+  }
+}
+
+function includeMedia(assets: Asset[], paste: boolean, start: number) {
+  const empty = !p.clips.length
+  const first = empty ? 0 : start
+  let inserted = ''
+  edit(() => {
+    let cursor = first
+    for (const source of assets) {
+      let a = p.assets.find((b) => b.path === source.path)
+      if (!a) {
+        p.assets.push(source)
+        a = source
+      }
+      if (paste || (empty && !inserted)) {
+        const added = T.insert(p, a, cursor)
+        if (!inserted) inserted = added.id
+        cursor = T.end(added)
       }
     }
+    if (empty && p.name === 'Sin título') p.name = assets[0].name.replace(/\.[^.]+$/, '')
+    if (inserted) selected = inserted
+  })
+  mediaTab(true)
+  if (inserted && selected === inserted) {
+    seek(first)
+    inspector.show('clip')
+  }
+  if (paste && selected === inserted) notify('Pegado en Medios y en la línea de tiempo')
+}
+
+async function ingest(get?: () => Promise<Batch>) {
+  if (button('import').disabled) return
+  preview.pause()
+  const origin = p.id,
+    start = T.frame(p, time)
+  button('import').disabled = button('start').disabled = true
+  $('foot').textContent = get ? 'Pegando archivos…' : 'Leyendo metadatos…'
+  try {
+    const { assets, errors } = get ? await get() : await api<Batch>('import')
+    if (origin !== p.id) return notify('Cambiaste de proyecto antes de terminar la importación.')
+    if (assets.length) includeMedia(assets, !!get, start)
     if (errors.length) notify(errors.join('\n'))
   } finally {
     button('import').disabled = button('start').disabled = false
@@ -246,7 +305,26 @@ async function ingest() {
     renderMedia()
   }
 }
+function drop(key: string) {
+  const [, id, place, at, lane] = key.split(':')
+  const a = p.assets.find((asset) => asset.id === id)
+  if (!a) return
+  preview.pause()
+  let inserted: Clip | undefined
+  edit(() => {
+    inserted = T.dropAsset(p, a, place as T.Placement, +at, lane)
+    selected = inserted.id
+  })
+  if (inserted && selected === inserted.id) {
+    seek(inserted.start)
+    inspector.show('clip')
+  }
+}
 function action(key: string) {
+  if (key === 'frame') return void capture()
+  if (key.startsWith('drop:')) return drop(key)
+  if (key === 'resize' || key === 'quick-crop') return handles.setMode(key === 'resize' ? 'resize' : 'crop')
+  if (key === 'edit-text') return handles.editText()
   if (key === 'undo') return history(before, after)
   if (key === 'redo') return history(after, before)
   if (key === 'text') return add(null, T.frame(p, time))
@@ -254,12 +332,6 @@ function action(key: string) {
     return edit(() => {
       T.newTrack(p, key.slice(4) as Kind)
     })
-  if (key.startsWith('insert:')) {
-    const [, id, start, track] = key.split(':')
-    const a = p.assets.find((a) => a.id === id)
-    if (a) add(a, +start, track)
-    return
-  }
   const pos = T.frame(p, time)
   if (key === 'marker')
     return edit(() => {
@@ -282,12 +354,24 @@ function action(key: string) {
           p.ratio = ratio
           c.x = c.y = 0.5
           c.zoom = 1
+          delete c.stretchX
+          delete c.stretchY
           c.fit = 'contain'
         }
       }),
     )
   }
   edit(() => {
+    if (key === 'reset-visual') {
+      T.unlocked(p, [c])
+      c.x = 0.5
+      c.y = c.asset ? 0.5 : 0.78
+      c.zoom = 1
+      c.fit = 'contain'
+      c.crop = [0, 0, 0, 0]
+      delete c.stretchX
+      delete c.stretchY
+    }
     if (key === 'split' || key === 'single') selected = T.split(p, c, pos, key === 'single').id
     if (key === 'join') T.join(p, c, true)
     if (key === 'unlink' || key === 'delete') {
@@ -307,6 +391,8 @@ function help() {
     ['U', 'Desvincular video y audio'],
     ['J', 'Unir desde el corte izquierdo y cerrar el hueco'],
     ['T  /  M', 'Insertar título o alternar marcador'],
+    ['F', 'Extraer fotograma original a Medios'],
+    ['Ctrl + V', 'Pegar imágenes, videos o audio'],
     ['Supr', 'Eliminar la selección y sus vínculos'],
     ['Ctrl + Z  /  Y', 'Deshacer o rehacer'],
     ['Ctrl + I  /  S', 'Importar o guardar'],
@@ -316,7 +402,7 @@ function help() {
   modal(
     'Atajos de edición',
     tips.map(([k, v]) => `<div class="tip"><span>${v}</span><kbd>${k}</kbd></div>`).join('') +
-      '<p>Arrastrá los extremos de un clip para recortarlo. Arrastrá la imagen o el título seleccionado en la vista previa para moverlo. Doble clic en el nombre de una pista para cambiarlo.</p>',
+      '<p>En la vista previa, usá los bordes para cambiar un eje y las esquinas para conservar la proporción. Mayús libera la proporción de video e imágenes. Elegí Recortar para ajustar el encuadre. Doble clic en el título para escribir. Clic derecho para más acciones.</p>',
   )
 }
 function keyboard(e: KeyboardEvent) {
@@ -350,6 +436,7 @@ function keyboard(e: KeyboardEvent) {
     delete: 'delete',
     u: 'unlink',
     t: 'text',
+    f: 'frame',
     '?': 'help',
   }
   const op = (e.ctrlKey ? ctrl : shortcuts)[key]
@@ -359,29 +446,23 @@ function keyboard(e: KeyboardEvent) {
   if (['play', 'prev', 'next', 'home', 'end', 'help', 'import'].includes(op)) $(op).click()
   else action(op)
 }
-function moveOnCanvas(e: PointerEvent) {
-  const c = clip()
-  if (!c || T.track(p, c).kind === 'audio' || T.track(p, c).locked || time < c.start || time > T.end(c))
-    return
-  preview.pause()
-  const { x, y } = c
-  const rect = canvas.getBoundingClientRect()
-  canvas.setPointerCapture(e.pointerId)
-  canvas.onpointermove = (m) => {
-    c.x = T.clamp(x + (m.clientX - e.clientX) / rect.width, 0, 1)
-    c.y = T.clamp(y + (m.clientY - e.clientY) / rect.height, 0, 1)
-    preview.refresh()
-  }
-  canvas.onlostpointercapture = () => {
-    canvas.onpointermove = null
-    const dest = { x: c.x, y: c.y }
-    c.x = x
-    c.y = y
-    if (dest.x !== x || dest.y !== y) edit(() => Object.assign(c, dest))
-  }
-}
 
 function controls() {
+  bindQuickMenu({
+    project: current,
+    selected: () => selected,
+    time: () => time,
+    select,
+    action,
+    edit,
+    notify,
+    seek,
+    pause: () => preview.pause(),
+    hit: (x, y) => handles.hit(x, y),
+    contextTime: (x) => tracks.contextTime(x),
+  })
+  onPaste((get) => void ingest(get).catch(notify))
+  $('takeFrame').onclick = () => void capture()
   $('tabMedia').onclick = () => mediaTab(true)
   $('tabNotes').onclick = () => mediaTab(false)
   input('notes').oninput = () => {
@@ -434,7 +515,6 @@ function controls() {
         ? document.exitFullscreen()
         : document.querySelector('.monitor')!.requestFullscreen()
     ).catch(notify)
-  canvas.onpointerdown = moveOnCanvas
   const grip = $('grip')
   grip.onpointerdown = (e) => {
     grip.setPointerCapture(e.pointerId)

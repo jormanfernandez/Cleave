@@ -53,6 +53,32 @@ fn only_intact_balanced_video_bypasses_encoding() {
 }
 
 #[test]
+fn independent_axes_change_render_size_and_disable_passthrough() {
+    let mut req = sample();
+    req.project.assets[0].path = "source.mp4".into();
+    req.project.clips[0].duration = 15.;
+    let plan = Plan::new(&req.project, &req.preset).unwrap();
+    assert!(plan.can_copy(&req));
+    req.project.clips[0].stretch_x = 0.5;
+    assert!(!plan.can_copy(&req));
+    let asset = &req.project.assets[0];
+    let c = &mut req.project.clips[0];
+    let layer = visual::layer(&plan, c, asset).unwrap();
+    assert_eq!(
+        (layer.x, layer.y, layer.width, layer.height),
+        (960, 0, 1920, 2160)
+    );
+    c.stretch_y = 0.25;
+    let layer = visual::layer(&plan, c, asset).unwrap();
+    assert_eq!(
+        (layer.x, layer.y, layer.width, layer.height),
+        (960, 810, 1920, 540)
+    );
+    c.stretch_y = 0.;
+    assert!(visual::layer(&plan, c, asset).is_err());
+}
+
+#[test]
 fn portrait_zoom_crops_before_scaling() {
     let mut req = sample();
     req.project.ratio = 9. / 16.;
@@ -67,6 +93,87 @@ fn portrait_zoom_crops_before_scaling() {
     assert!(layer.filters.starts_with("crop="));
     clip.filter = "none;unexpected".into();
     assert!(visual::layer(&plan, clip, &req.project.assets[0]).is_err());
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn portrait_with_overlays_ends_on_the_same_frame_as_audio() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let original = dir.path().join("source.mp4");
+    let output = dir.path().join("portrait.mp4");
+    let bin = Path::new("bin/ffmpeg.exe");
+    let status = Command::new(bin)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:r=60:d=21",
+            "-c:v",
+            "libx264",
+        ])
+        .arg(&original)
+        .status()?;
+    assert!(status.success());
+    let mut req = sample();
+    req.preset.codec = "h264".into();
+    req.preset.encoder = "cpu".into();
+    req.project.ratio = 9. / 16.;
+    let asset = &mut req.project.assets[0];
+    asset.path = original.to_string_lossy().into_owned();
+    asset.width = 160;
+    asset.height = 90;
+    asset.duration = 21.;
+    asset.codec = "h264".into();
+    asset.audio.clear();
+    let clip = &mut req.project.clips[0];
+    clip.duration = 20.3;
+    clip.offset = 0.5;
+    clip.stretch_x = 0.65;
+    let mut title = clip.clone();
+    title.asset.clear();
+    title.id = "title".into();
+    title.track = "t".into();
+    title.start = 0.3;
+    title.duration = 2.25;
+    let mut track = req.project.tracks[0].clone();
+    track.id = "t".into();
+    track.kind = "text".into();
+    req.project.tracks.insert(0, track);
+    req.project.clips.push(title);
+    let png = Command::new(bin)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=90x160",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .output()?;
+    assert!(png.status.success());
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    req.titles
+        .insert("title".into(), STANDARD.encode(png.stdout));
+    render(bin, &req, &output, &AtomicBool::new(false), |_| {})?;
+    let probe = Command::new("bin/ffprobe.exe")
+        .args(["-v", "error", "-show_streams", "-of", "json"])
+        .arg(output)
+        .output()?;
+    let result: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+    let streams = &result["streams"];
+    assert_eq!(streams[0]["nb_frames"], "1218");
+    assert_eq!(streams[0]["duration"], "20.300000");
+    assert_eq!(streams[1]["duration"], streams[0]["duration"]);
+    Ok(())
 }
 
 #[test]

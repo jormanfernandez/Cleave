@@ -1,4 +1,5 @@
-import type { Project, Clip } from './types'
+import type { Project, Clip, Asset } from './types'
+import { pictureRect, dimensionsOf } from './geometry'
 import * as T from './timeline.mjs'
 import { $, input, html, clock, seconds, icon, formats, notify, videoRate, bytes } from './common'
 
@@ -9,7 +10,7 @@ interface Host {
   live: () => void
   action: (key: string) => void
 }
-const round = (v: number) => Number(v.toFixed(4))
+const round = (v: number) => Number(v.toFixed(2))
 function slider(key: string, name: string, value: number, min = 0, max = 100, unit = '%', step = 1) {
   return `<label class="slider"><span>${name}</span><input type="range" id="${key}" min="${min}" max="${max}" step="${step}" value="${round(value)}"><output>${round(value)}${unit}</output></label>`
 }
@@ -23,10 +24,19 @@ function timing(c: Clip, hasSource: boolean) {
     ${hasSource ? `<div class="pair">${box('sourceIn', 'Inicio en origen', c.offset)}${box('sourceOut', 'Fin en origen', c.offset + c.duration)}</div>` : ''}
     ${c.group ? `<button id="unlink" class="sub">${icon('Link2')} Desvincular pistas</button>` : ''}</section>`
 }
-function geometry(c: Clip) {
+function sizeFields(c: Clip, a: Asset, p: Project) {
+  const [width, height] = T.dimensions(p)
+  const box = pictureRect(c, a, { width, height })
+  return `<div class="pair size-fields">
+    ${numberBox('visualWidth', 'Ancho (px)', Math.round(box.width), 65536)}
+    ${numberBox('visualHeight', 'Alto (px)', Math.round(box.height), 65536)}
+    </div>`
+}
+function geometry(c: Clip, a: Asset | undefined, p: Project) {
   return `<section><h3>${icon('Move')} Transformar<button id="reset" title="Restablecer posición y escala">${icon('RotateCcw')}</button></h3>
     ${c.asset ? `<div class="choice"><button id="contain" class="${c.fit === 'contain' ? 'active' : ''}">Ajustar</button><button id="cover" class="${c.fit === 'cover' ? 'active' : ''}">Rellenar</button></div>` : ''}
-    ${slider('zoom', 'Escala', c.zoom * 100, 5, 500)}
+    ${a ? sizeFields(c, a, p) : ''}
+    ${slider('zoom', 'Escala', c.zoom * 100, 5, 1000)}
     ${slider('x', 'Centro X', c.x * 100)}${slider('y', 'Centro Y', c.y * 100)}</section>`
 }
 function video(c: Clip) {
@@ -130,7 +140,7 @@ export class Inspector {
       <small>${html(t.name)}${t.locked ? ' · Bloqueada' : ''}</small></div>
       <fieldset ${t.locked ? 'disabled' : ''}>
       ${t.kind === 'text' ? title(c) : ''}
-      ${t.kind === 'audio' ? `<section><h3>${icon('Volume2')} Volumen del clip</h3>${slider('gain', 'Ganancia', c.gain * 100, 0, 200)}<small>${html(a?.audio[c.stream]?.label)} · ${html(a?.audio[c.stream]?.codec.toUpperCase())}</small></section>` : geometry(c)}
+      ${t.kind === 'audio' ? `<section><h3>${icon('Volume2')} Volumen del clip</h3>${slider('gain', 'Ganancia', c.gain * 100, 0, 200)}<small>${html(a?.audio[c.stream]?.label)} · ${html(a?.audio[c.stream]?.codec.toUpperCase())}</small></section>` : geometry(c, a, p)}
       ${timing(c, !!a && a.kind !== 'image')}
       ${t.kind === 'video' ? video(c) : ''}</fieldset>`
     for (const key of ['at', 'dur', 'sourceIn', 'sourceOut'] as const) {
@@ -170,6 +180,8 @@ export class Inspector {
         c.x = 0.5
         c.y = t.kind === 'text' ? 0.78 : 0.5
         c.zoom = 1
+        delete c.stretchX
+        delete c.stretchY
       })
     if (t.kind === 'text') {
       this.adjust(
@@ -194,7 +206,33 @@ export class Inspector {
       return
     }
     for (const fit of ['contain', 'cover'] as const)
-      $(fit).onclick = () => this.host.edit(() => (c.fit = fit))
+      $(fit).onclick = () =>
+        this.host.edit(() => {
+          c.fit = fit
+          c.zoom = 1
+          delete c.stretchX
+          delete c.stretchY
+        })
+    if (a) {
+      const [width, height] = T.dimensions(p)
+      const view = { width, height }
+      input('zoom').addEventListener('input', () => {
+        const box = pictureRect(c, a, view)
+        input('visualWidth').value = String(Math.round(box.width))
+        input('visualHeight').value = String(Math.round(box.height))
+      })
+      for (const key of ['visualWidth', 'visualHeight']) {
+        input(key).onchange = () =>
+          this.host.edit(() => {
+            const n = Number(input(key).value)
+            if (n < 2 || n > 65536) throw Error('Usá un tamaño entre 2 y 65536 px.')
+            const box = pictureRect(c, a, view)
+            if (key === 'visualWidth') box.width = n
+            else box.height = n
+            Object.assign(c, dimensionsOf(c, a, view, box.width, box.height))
+          })
+      }
+    }
     for (let i = 0; i < 4; i++)
       input('crop' + i).onchange = () =>
         this.host.edit(() => (c.crop[i] = Number(input('crop' + i).value) / 100))

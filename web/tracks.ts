@@ -1,4 +1,4 @@
-import type { Project, Clip, Track } from './types'
+import type { Project, Clip, Track, Asset } from './types'
 import * as T from './timeline.mjs'
 import { Waves } from './waves'
 
@@ -16,6 +16,12 @@ export interface TrackHost {
 type EditMode = 'move' | 'in' | 'out'
 type Pointer = Pick<PointerEvent, 'clientX' | 'clientY' | 'altKey'>
 type Drag = ReturnType<ReturnType<typeof T.prepareDrag>>
+type Drop = {
+  placement: T.Placement
+  time: number
+  track: string
+  target: HTMLElement
+}
 
 const paths = {
   split: 'M8 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM7.4 8 21 20M7.4 16 21 4',
@@ -119,6 +125,8 @@ export class Tracks {
   private lastTime = 0
   private painting = false
   private dragging = false
+  private dragAsset?: Asset
+  private dropTarget?: HTMLElement
   private cancelDrag?: () => void
   private scrollX = 0
 
@@ -139,7 +147,8 @@ export class Tracks {
         <option value="add-video">Video</option><option value="add-audio">Audio</option>
         <option value="add-text">Texto</option>
         <option value="clear">Quitar pistas vacías</option>
-      </select>`
+      </select>
+      <div class="tr-drop" data-placement="new">${icon('plus')} Nueva pista</div>`
     this.ruler = document.createElement('canvas')
     this.ruler.className = 'tr-ruler'
     this.ruler.title = 'Arrastrá para explorar · Ctrl + rueda para ampliar'
@@ -180,8 +189,24 @@ export class Tracks {
     this.scroll.onscroll = () => this.requestPaint()
     this.scroll.onpointerdown = (e) => this.pointer(e)
     this.scroll.ondblclick = (e) => {
-      if ((e.target as Element).closest('.tr-clip')) this.seek(this.x(e))
+      const node = (e.target as Element).closest<HTMLElement>('.tr-clip')
+      if (!node) return
+      this.seek(this.x(e))
+      if (!node.closest('.tr-text')) return
+      const c = this.host.project().clips.find((c) => c.id === node.dataset.clip)
+      if (!c) return
+      this.host.select(c.id)
+      if (this.host.time() < c.start || this.host.time() >= T.end(c)) this.host.seek(c.start)
+      this.host.action('edit-text')
     }
+    // Only dragstart and drop expose the payload. Keep the kind for dragover.
+    document.addEventListener('dragstart', (e) => {
+      const asset = this.media(e)
+      if (!asset) return
+      this.dragAsset = asset
+      this.root.dataset.dragKind = asset.kind === 'audio' ? 'audio' : 'video'
+    })
+    document.addEventListener('dragend', () => this.endDrop())
     this.scroll.ondragover = (e) => this.dragOver(e)
     this.scroll.ondragleave = (e) => {
       if (!this.scroll.contains(e.relatedTarget as Node)) this.clearDrop()
@@ -215,6 +240,7 @@ export class Tracks {
 
   render() {
     this.cancelDrag?.()
+    this.endDrop()
     const p = this.host.project()
     if (this.projectId !== p.id) {
       this.projectId = p.id
@@ -266,6 +292,11 @@ export class Tracks {
         t.locked = !t.locked
       })
     if (audio) this.fader(header, t)
+    if (t.kind !== 'text' && !t.locked) {
+      const zones = el('tr-drops', header)
+      zones.innerHTML = `<div class="tr-drop" data-placement="start">Inicio</div>
+        <div class="tr-drop" data-placement="end">Final</div>`
+    }
     const lane = el('tr-lane', row)
     this.rows.set(t.id, lane)
   }
@@ -332,15 +363,14 @@ export class Tracks {
     if (c.asset) this.waves.register(c, node, !!lane.closest('.tr-audio'))
     node.onkeydown = (e) => {
       if (e.key === 'Enter') {
-        this.select(c.id)
+        this.host.select(c.id)
         this.host.seek(c.start)
       }
     }
     this.clipNodes.set(c.id, node)
   }
 
-  private select(id: string) {
-    this.host.select(id)
+  syncSelection() {
     this.highlight()
     this.toolState()
   }
@@ -476,6 +506,10 @@ export class Tracks {
     return e.clientX - this.scroll.getBoundingClientRect().left - this.left + this.scroll.scrollLeft
   }
 
+  contextTime(clientX: number) {
+    return T.frame(this.host.project(), this.x({ clientX }) / this.scale)
+  }
+
   private seek(x: number) {
     const p = this.host.project()
     const time = x / this.scale
@@ -496,7 +530,7 @@ export class Tracks {
     const c = node && p.clips.find((v) => v.id === node.dataset.clip)
     e.preventDefault()
     if (c) {
-      this.select(c.id)
+      this.host.select(c.id)
       if (T.track(p, c).locked) return
       const mode = (target.dataset.handle || 'move') as EditMode
       try {
@@ -505,7 +539,7 @@ export class Tracks {
         this.host.notify((error as Error).message)
       }
     } else {
-      if (target !== this.ruler) this.select('')
+      if (target !== this.ruler) this.host.select('')
       this.seek(this.x(e))
       this.gesture(
         e,
@@ -646,59 +680,103 @@ export class Tracks {
     this.guide.dataset.time = stamp(t, 3)
   }
 
+  private media(e: DragEvent) {
+    const id = e.dataTransfer?.getData(ASSET_TYPE)
+    return id ? this.host.project().assets.find((a) => a.id === id) : undefined
+  }
+
   private dragOver(e: DragEvent) {
     if (!e.dataTransfer?.types.includes(ASSET_TYPE)) return
     e.preventDefault()
-    const row = (e.target as Element).closest<HTMLElement>('.tr-row')
-    const allow = row && !row.matches('.tr-locked,.tr-text') && !this.overLabel(e)
-    e.dataTransfer.dropEffect = allow ? 'copy' : 'none'
-    this.clearDrop()
-    if (allow) {
-      row.classList.add('tr-target')
-      this.showGuide(this.dropTime(e), false)
-    }
+    const asset = this.dragAsset ?? this.media(e)
+    const drop = asset && this.destination(e, asset)
+    if (this.dropTarget !== drop?.target) this.clearDrop()
+    e.dataTransfer.dropEffect = 'none'
+    if (!drop) return
+    const occupied =
+      drop.placement === 'time' &&
+      this.host
+        .project()
+        .clips.some(
+          (c) => c.track === drop.track && c.start < drop.time - 1e-5 && T.end(c) > drop.time + 1e-5,
+        )
+    if (!occupied) e.dataTransfer.dropEffect = 'copy'
+    this.dropTarget = drop.target
+    this.dropTarget.classList.toggle('tr-target', !occupied)
+    this.showGuide(drop.time, occupied)
   }
 
   private clearDrop() {
-    this.lanes.querySelector('.tr-target')?.classList.remove('tr-target')
+    this.dropTarget?.classList.remove('tr-target')
+    this.dropTarget = undefined
     this.guide.hidden = true
   }
 
-  private overLabel(e: DragEvent) {
-    return (e.target as Element).closest('.tr-label') !== null
+  private endDrop() {
+    this.clearDrop()
+    this.dragAsset = undefined
+    delete this.root.dataset.dragKind
   }
 
-  private dropTime(e: DragEvent) {
+  private destination(e: DragEvent, asset: Asset): Drop | undefined {
+    const node = e.target as Element
+    const zone = node.closest<HTMLElement>('[data-placement]')
+    if (node === this.ruler || node.closest('.tr-corner')) {
+      const time = node === this.ruler ? this.dropTime(e) : 0
+      return { target: this.corner.querySelector('.tr-drop')!, placement: 'new', track: '', time }
+    }
+    const row = node.closest<HTMLElement>('.tr-row')
+    const kind = asset.kind === 'audio' ? 'audio' : 'video'
+    if (!row?.classList.contains('tr-' + kind) || row.classList.contains('tr-locked')) return
+    const track = row.dataset.track!
+    const placement = zone?.dataset.placement
+    if (zone && (placement === 'start' || placement === 'end')) {
+      const time = placement === 'start' ? 0 : T.trackEnd(this.host.project(), track)
+      return { target: zone, placement, track, time }
+    }
+    if (!node.closest('.tr-lane')) return
+    const time = this.dropTime(e, track)
+    return { target: row, placement: 'time', track, time }
+  }
+
+  private dropTime(e: DragEvent, track?: string) {
     const p = this.host.project()
-    const time = this.x(e) / this.scale
-    const points = [0, this.host.time(), ...p.markers, ...p.clips.flatMap((c) => [c.start, T.end(c)])]
-    let distance = this.magnet && !e.altKey ? 8 : 0
+    const time = Math.max(0, this.x(e) / this.scale)
     let best = T.frame(p, time)
-    for (const point of points) {
-      const d = Math.abs(time - point) * this.scale
+    if (!this.magnet || e.altKey) return best
+    const edgeRadius = 12 / this.scale
+    let distance = edgeRadius
+    const consider = (point: number) => {
+      const d = Math.abs(time - point)
       if (d < distance) {
         best = point
         distance = d
       }
     }
+    for (const clip of p.clips) {
+      if (clip.track !== track) continue
+      consider(clip.start)
+      consider(T.end(clip))
+    }
+    if (distance < edgeRadius) return best
+    distance = 8 / this.scale
+    consider(0)
+    consider(this.host.time())
+    p.markers.forEach(consider)
+    for (const clip of p.clips) {
+      consider(clip.start)
+      consider(T.end(clip))
+    }
     return best
   }
 
   private drop(e: DragEvent) {
-    this.clearDrop()
-    const asset = e.dataTransfer?.getData(ASSET_TYPE)
-    if (!asset) return
+    if (!e.dataTransfer?.types.includes(ASSET_TYPE)) return
     e.preventDefault()
-    const p = this.host.project()
-    const media = p.assets.find((a) => a.id === asset)
-    const id = (e.target as Element).closest<HTMLElement>('.tr-row')?.dataset.track
-    const track = p.tracks.find((t) => t.id === id)
-    if (!track || !media || track.locked || this.overLabel(e)) return
-    const kind = media.kind === 'audio' ? 'audio' : 'video'
-    if (track.kind !== kind) {
-      this.host.notify('Soltá el archivo sobre una pista de ' + kind)
-      return
-    }
-    this.host.action(`insert:${asset}:${this.dropTime(e)}:${id}`)
+    const asset = this.media(e)
+    const drop = asset && this.destination(e, asset)
+    this.endDrop()
+    if (!drop || !asset) return
+    this.host.action(`drop:${asset.id}:${drop.placement}:${drop.time}:${drop.track}`)
   }
 }

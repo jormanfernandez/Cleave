@@ -161,6 +161,127 @@ test('a targeted multistream audio drop assigns each stream a different track', 
   T.validate(p)
 })
 
+test('prepending a still moves all cuts and their audio, preserving gaps and offsets', () => {
+  const { p, c } = sample()
+  const right = T.split(p, c, 4)
+  T.changeTime(p, right, 2, 'move')
+  const title = T.insert(p, null, 1)
+  const image = { id: 'pic', kind: 'image', audio: [] }
+  p.assets.push(image)
+  const added = T.dropAsset(p, image, 'start', 12, c.track)
+  assert.equal(added.start, 0)
+  assert.equal(added.duration, 5)
+  assert.equal(added.track, c.track)
+  for (const clip of T.linked(p, c)) assert.equal(clip.start, 5)
+  for (const clip of T.linked(p, right)) {
+    assert.equal(clip.start, 11)
+    assert.equal(clip.offset, 4)
+  }
+  assert.equal(title.start, 1)
+  T.validate(p)
+})
+
+test('appending uses the local end, even with a longer edit or a blank target', () => {
+  const { p, c, a } = sample()
+  T.insert(p, null, 28)
+  const added = T.dropAsset(p, a, 'end', 4, c.track)
+  assert.equal(added.start, 10)
+  assert.equal(added.track, c.track)
+  assert.equal(T.trackEnd(p, c.track), 20)
+  assert.equal(T.length(p), 32)
+  const blank = T.newTrack(p, 'video')
+  const first = T.dropAsset(p, a, 'end', 8, blank.id)
+  assert.equal(first.start, 0)
+  assert.equal(first.track, blank.id)
+  T.validate(p)
+})
+
+test('dropping at a cut inserts all streams in sync without moving the preceding clip', () => {
+  const { p, c, a } = sample()
+  const right = T.split(p, c, 3)
+  const added = T.dropAsset(p, a, 'time', 3, c.track)
+  assert.equal(T.linked(p, added).length, 3)
+  for (const clip of T.linked(p, added)) assert.equal(clip.start, 3)
+  for (const clip of T.linked(p, c)) assert.equal(T.end(clip), 3)
+  for (const clip of T.linked(p, right)) assert.equal(clip.start, 13)
+  assert.equal(p.tracks.length, 4)
+  T.validate(p)
+})
+
+test('dropping on a trailing edge uses the available gap before shifting the next cut', () => {
+  const { p, c } = sample()
+  const right = T.split(p, c, 3)
+  T.changeTime(p, right, 2, 'move')
+  const picture = { id: 'pic', kind: 'image', audio: [] }
+  p.assets.push(picture)
+  const added = T.dropAsset(p, picture, 'time', T.end(c), c.track)
+  assert.equal(added.start, 3)
+  for (const clip of T.linked(p, right)) {
+    assert.equal(clip.start, 8)
+    assert.equal(clip.offset, 3)
+  }
+  T.validate(p)
+})
+
+test('a timed audio drop fits in a gap and a prepend shifts linked video too', () => {
+  const { p, c } = sample()
+  const audio = { id: 'fx', kind: 'audio', duration: 2, audio: [{ label: 'FX' }] }
+  p.assets.push(audio)
+  const target = p.clips[1].track
+  T.changeTime(p, c, 5, 'move')
+  const gap = T.dropAsset(p, audio, 'time', 1.25, target)
+  assert.equal(gap.start, 1.25)
+  assert.equal(gap.track, target)
+  assert.equal(c.start, 5)
+  T.dropAsset(p, audio, 'start', 0, target)
+  assert.equal(gap.start, 3.25)
+  for (const clip of T.linked(p, c)) assert.equal(clip.start, 7)
+  T.validate(p)
+})
+
+test('a new track creates dedicated lanes for the picture and each stream', () => {
+  const { p, a } = sample()
+  const previous = new Set(p.tracks.map((t) => t.id))
+  const added = T.dropAsset(p, a, 'new', 11)
+  assert.equal(T.track(p, added).kind, 'video')
+  const group = T.linked(p, added)
+  assert.equal(group.length, 3)
+  for (const clip of group) {
+    assert.equal(clip.start, 11)
+    assert.ok(!previous.has(clip.track))
+  }
+  const audio = { id: 'fx', kind: 'audio', duration: 2, audio: [{ label: 'FX' }] }
+  p.assets.push(audio)
+  const first = T.dropAsset(p, audio, 'new')
+  assert.equal(T.track(p, first).kind, 'audio')
+  assert.equal(first.start, 0)
+  assert.equal(p.tracks.length, previous.size + 4)
+  T.validate(p)
+})
+
+test('locked, incompatible and missing destinations cannot redirect or partially shift a drop', () => {
+  const { p, c, a } = sample()
+  const mic = p.tracks.at(-1)
+  mic.locked = true
+  const before = structuredClone(p)
+  assert.throws(() => T.dropAsset(p, a, 'start', 0, c.track), /Desbloqueá/)
+  assert.throws(() => T.dropAsset(p, a, 'end', 0, mic.id), /Desbloqueá/)
+  assert.throws(() => T.dropAsset(p, a, 'end', 0, p.tracks[2].id), /video/)
+  assert.throws(() => T.dropAsset(p, a, 'time', 0, 'missing'), /ausente/)
+  assert.deepEqual(p, before)
+})
+
+test('a collision on a linked lane or inside an existing clip leaves no side effects', () => {
+  const { p, a, c } = sample()
+  const audio = { id: 'fx', kind: 'audio', duration: 3, audio: [{ label: 'FX' }] }
+  p.assets.push(audio)
+  T.insert(p, audio, 10, p.tracks.at(-1).id)
+  const before = structuredClone(p)
+  assert.throws(() => T.dropAsset(p, a, 'start', 0, c.track), /Ya hay un clip/)
+  assert.throws(() => T.dropAsset(p, a, 'time', 5, c.track), /Ya hay un clip/)
+  assert.deepEqual(p, before)
+})
+
 test('invalid source, stream, crop and track assignments are rejected', () => {
   const { p, c } = sample()
   c.crop = [0.9, 0, 0.08, 0]

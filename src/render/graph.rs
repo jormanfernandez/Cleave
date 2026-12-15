@@ -207,8 +207,12 @@ impl Graph {
         let samples = if let Some((_, duration)) = self.copied_video {
             (duration * SAMPLE_RATE).round() as u64
         } else {
-            let video = self.background(plan, range.end - range.start);
-            self.chains.push(format!("{video}format=yuv420p[vout]"));
+            let frames = range.end - range.start;
+            let video = self.background(plan, frames);
+            // Layer inputs can outlast the final frame of the timeline.
+            self.chains.push(format!(
+                "{video}trim=end_frame={frames},format=yuv420p[vout]"
+            ));
             at(range.end) - at(range.start)
         };
         let mix = match self.audio.len() {

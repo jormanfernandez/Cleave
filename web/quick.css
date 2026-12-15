@@ -1,0 +1,117 @@
+#quickMenu {
+  position: fixed;
+  z-index: 950;
+  width: min(268px, calc(100vw - 12px));
+  max-height: calc(100dvh - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid #424d5a;
+  border-radius: 10px;
+  background: #1b2028;
+  box-shadow:
+    0 12px 36px #0008,
+    0 2px 6px #0005;
+  color: #eef2f8;
+}
+#quickMenu .quick-heading {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #343c47;
+  color: var(--quiet);
+  white-space: nowrap;
+  font-size: 12px;
+}
+#quickMenu .quick-heading b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: #ced6e2;
+}
+#quickMenu time {
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--mint);
+  font: 12px var(--mono);
+}
+#quickMenu hr {
+  margin: 4px;
+  border: 0;
+  border-top: 1px solid #343c47;
+}
+#quickMenu button {
+  display: flex;
+  justify-content: start;
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 8px;
+  gap: 10px;
+  color: inherit;
+  font-weight: 450;
+}
+#quickMenu button > svg:first-child {
+  color: #acbbcb;
+}
+#quickMenu button > span,
+#quickMenu button > svg:not(:first-child) {
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: 11.5px;
+  display: flex;
+}
+#quickMenu button:enabled:hover,
+#quickMenu button:focus-visible {
+  color: var(--mint);
+  background: #253b3d;
+}
+#quickMenu [data-quick='delete']:enabled {
+  color: #ffa5a5;
+}
+#quickMenu [data-quick='delete']:enabled:is(:hover, :focus-visible) {
+  background: #462b33;
+}
+#quickMenu button:is(:hover, :focus-visible, [aria-checked='true']) > svg {
+  color: inherit;
+}
+#quickMenu small {
+  display: block;
+  margin: 7px 8px 3px;
+  font-weight: 600;
+}
+#quickMenu button[aria-checked='true'] {
+  color: var(--mint);
+}
+#quickMenu button i {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #d7f5ed, #457c9a);
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+#quickMenu [data-quick='filter-mono'] i {
+  background: linear-gradient(135deg, #fff, #353a42);
+}
+#quickMenu [data-quick='filter-warm'] i {
+  background: linear-gradient(135deg, #ffdf95, #dd6249);
+}
+#quickMenu [data-quick='filter-cool'] i {
+  background: linear-gradient(135deg, #b6f2ff, #4a67ce);
+}
+#quickMenu [data-quick='filter-vivid'] i {
+  background: linear-gradient(135deg, #29eaba, #9462ff 60%, #fe698e);
+}
+#quickMenu [data-quick^='blur-'] i {
+  border-radius: 50%;
+  background: #c8d4e4;
+}
+#quickMenu [data-quick='blur-3'] i {
+  filter: blur(1px);
+}
+#quickMenu [data-quick='blur-8'] i {
+  filter: blur(2px);
+}
+#quickMenu [data-quick='blur-15'] i {
+  filter: blur(4px);
+}

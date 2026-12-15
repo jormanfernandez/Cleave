@@ -35,6 +35,13 @@ pub struct Track {
     pub locked: bool,
 }
 
+fn unit_scale() -> f64 {
+    1.0
+}
+fn is_unit(value: &f64) -> bool {
+    *value == 1.0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
@@ -48,6 +55,18 @@ pub struct Clip {
     pub x: f64,
     pub y: f64,
     pub zoom: f64,
+    #[serde(
+        default = "unit_scale",
+        rename = "stretchX",
+        skip_serializing_if = "is_unit"
+    )]
+    pub stretch_x: f64,
+    #[serde(
+        default = "unit_scale",
+        rename = "stretchY",
+        skip_serializing_if = "is_unit"
+    )]
+    pub stretch_y: f64,
     pub fit: String,
     pub crop: Vec<f64>,
     pub filter: String,

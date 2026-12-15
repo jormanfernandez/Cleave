@@ -2,6 +2,16 @@
 
 Editor de video local para Windows 11 x64. Abre una ventana independiente con Microsoft Edge. El motor de edición usa Rust, FFmpeg y FFprobe. La interfaz y sus íconos están incluidos en el ejecutable.
 
+## Edición directa en la versión 0.2
+
+- Hacé **clic derecho** en la vista previa o sobre un clip para ver acciones rápidas. En la vista previa, Dividir corta en el cabezal. En la línea de tiempo, corta en el lugar del clic. En video e imágenes también podés seleccionar filtros de color y desenfoque.
+- Seleccioná la imagen o el video en la vista previa. En **Tamaño**, arrastrá un borde para cambiar un eje o una esquina para conservar la proporción. Mayús permite cambiar los dos ejes libremente desde una esquina. También podés escribir el ancho y el alto en píxeles en el panel **Clip**. Esas medidas corresponden al lienzo de origen y se escalan en la exportación.
+- Cambiá a **Recortar** para ajustar la parte visible con los mismos controles. El recorte directo mantiene la escala de la imagen. El botón **Editar encuadre** conserva los formatos predefinidos y permite cambiar la proporción de todo el proyecto.
+- Hacé doble clic sobre un título en el monitor o su clip en la línea de tiempo. Enter aplica el texto, Mayús + Enter agrega una línea y Esc cancela. Arrastrá las esquinas del título para cambiar la escala. El panel derecho sigue disponible.
+- **Ctrl + V** agrega imágenes, videos y audios del portapapeles a Medios y los inserta en el cabezal. Varios archivos se insertan en secuencia. Dentro de los campos de texto se conserva el pegado habitual.
+- Arrastrá desde **Medios** para ver **Inicio** y **Final** en la cabecera de las pistas compatibles. Inicio desplaza también los clips vinculados. **Nueva pista** en la esquina superior izquierda inserta en cero. Sobre la regla de tiempo podés elegir dónde comienza la nueva pista. En pistas existentes, soltá en un espacio libre o en el borde de otro clip.
+- El botón de cámara o **F** extrae el fotograma del video original al que apunta el cabezal. Si hay varios videos activos, usa el seleccionado o el primero visible. El PNG conserva la resolución de origen, sin recortes, filtros ni títulos. Se agrega a **Medios** sin cambiar la línea de tiempo. Usá **Guardar PNG** en su ficha para guardar una copia donde quieras.
+
 ## Primer montaje
 
 1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Hacé clic en el nombre de la barra superior para cambiarlo.
@@ -25,6 +35,7 @@ Editor de video local para Windows 11 x64. Abre una ventana independiente con Mi
 | Supr | Eliminar la selección y sus vínculos |
 | Ctrl + Z, Ctrl + Y | Deshacer y rehacer |
 | Ctrl + I, Ctrl + S | Importar y guardar |
+| Ctrl + V, F | Pegar medios y extraer un fotograma |
 | Ctrl + rueda, Alt + arrastrar | Ampliar la línea de tiempo o mover sin imán |
 
 Para unir dos fragmentos deben ser contiguos en el material de origen y conservar los mismos ajustes. Para juntar grabaciones distintas, colocalas una junto a otra con el imán activado. El doble clic en el nombre de una pista permite renombrarla. La división entre la vista previa y la línea de tiempo es ajustable.
@@ -33,6 +44,7 @@ Para unir dos fragmentos deben ser contiguos en el material de origen y conserva
 
 - **Proyectos** permite crear y reabrir montajes. La pestaña **Notas** se guarda con el proyecto. Al abrir Cleave se recupera el último proyecto modificado.
 - Los archivos `.cleave` son JSON en `%LOCALAPPDATA%\Cleave\Proyectos`. Guardan rutas y decisiones de edición. Conservá los originales en su ubicación. Si movés un original, devolvelo a la ruta indicada antes de exportar.
+- Para archivos copiados desde el Explorador, Cleave compara la lista, los nombres y los tamaños antes de usar las rutas originales. Si no puede identificarlos, guarda una copia local. Las copias, capturas pegadas y fotogramas se conservan en `%LOCALAPPDATA%\Cleave\Medios`. Deshacer una inserción conserva esos archivos para poder rehacerla y abrir otros proyectos que los usen.
 - Los originales se leen localmente. Los videos compatibles se reproducen por rangos. Para material incompatible puede hacer falta una copia temporal de vista previa o una extracción de audio. La exportación usa los originales.
 - Las formas de onda se dibujan al ver hasta tres minutos de un clip. Acercá el zoom en tomas largas. La miniatura identifica el archivo, no el instante exacto del corte.
 - El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. La carpeta `web` contiene el ícono del acceso directo. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
@@ -53,7 +65,7 @@ Usá PowerShell en Windows x64, Node 24 y pnpm 11. Cerrá la aplicación antes d
 .\scripts\Build.ps1 -LocalRust -Test -Shortcut
 ```
 
-El script descarga las herramientas necesarias con verificación SHA-256, usa Rust GNU local en `.local`, prepara los binarios multimedia en `bin` y genera `Cleave.exe` en la raíz. Si ya disponés de Rust con su linker podés omitir `-LocalRust`. `-Shortcut` crea el acceso directo en el escritorio. `-Test` incluye pruebas de edición, render y un recorrido en Edge con material sintético. Para el recorrido con material propio, indicá la ruta de un MP4 audiovisual en la variable de entorno `CLEAVE_SAMPLE`.
+El script descarga las herramientas necesarias con verificación SHA-256, usa Rust GNU local en `.local`, prepara los binarios multimedia en `bin` y genera `Cleave.exe` en la raíz. Si ya disponés de Rust con su linker podés omitir `-LocalRust`. `-Shortcut` crea el acceso directo en el escritorio. `-PrepareOnly` prepara las dependencias y `-NoInstall` permite compilar sin reemplazar el ejecutable en uso. `-Test` incluye pruebas de edición, render y un recorrido en Edge con material sintético. Para el recorrido con material propio, indicá la ruta de un MP4 audiovisual 16:9 de al menos siete segundos en la variable de entorno `CLEAVE_SAMPLE`.
 
 Después de modificar la interfaz ejecutá `pnpm run ui` antes de compilar con Cargo. Los recursos se incluyen en tiempo de compilación. Las pruebas de navegador se ejecutan contra una compilación debug con proyectos de prueba aislados y sin abrir selectores de archivos del usuario.
 

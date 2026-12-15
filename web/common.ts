@@ -1,5 +1,8 @@
 import {
   createElement,
+  Camera,
+  Scaling,
+  Download,
   FolderOpen,
   ChevronDown,
   Undo2,
@@ -44,6 +47,9 @@ import {
 } from 'lucide'
 
 const icons = {
+  Camera,
+  Scaling,
+  Download,
   FolderOpen,
   ChevronDown,
   Undo2,

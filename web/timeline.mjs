@@ -12,6 +12,8 @@ export const clamp = (n, low, high) => Math.max(low, Math.min(n, high))
 export const end = (c) => c.start + c.duration
 /** @param {Project} p */
 export const length = (p) => p.clips.reduce((v, c) => Math.max(v, end(c)), 0)
+/** @param {Project} p @param {string} id */
+export const trackEnd = (p, id) => p.clips.reduce((v, c) => (c.track === id ? Math.max(v, end(c)) : v), 0)
 /** @param {Project} p */
 export const source = (p) =>
   p.assets.find((a) => a.kind === 'video') ?? p.assets.find((a) => a.kind === 'image')
@@ -111,6 +113,8 @@ export function validate(p) {
         throw Error('El clip no es compatible con esta pista')
       if (a && a.kind !== 'image' && c.offset + c.duration > a.duration + 1e-5)
         throw Error('El corte supera la duración del archivo')
+      if ([c.stretchX ?? 1, c.stretchY ?? 1].some((v) => !Number.isFinite(v) || v < 0.001 || v > 100))
+        throw Error('Tamaño de clip fuera de rango')
       if (
         c.crop.length !== 4 ||
         c.crop.some((n) => !Number.isFinite(n) || n < 0) ||
@@ -122,15 +126,20 @@ export function validate(p) {
     }
   }
 }
-/** @param {Project} p @param {Asset | null} a @param {number} start @param {string} [preferred] */
-export function insert(p, a, start, preferred = '') {
-  const duration = a ? (a.kind === 'image' ? 5 : a.duration) : 4
+/** @param {Asset | null} a */
+const initialDuration = (a) => (a ? (a.kind === 'image' ? 5 : a.duration) : 4)
+/**
+ * @param {Project} p @param {Asset | null} a @param {number} start
+ * @param {string} [preferred] @param {boolean} [separate]
+ */
+export function insert(p, a, start, preferred = '', separate = false) {
+  const duration = initialDuration(a)
   const group = a?.kind === 'video' && a.audio.length ? uid() : ''
   /** @type {Clip[]} */
   const added = []
   /** @param {Kind} kind @param {number} [stream] */
   function add(kind, stream = 0) {
-    const options = p.tracks.filter((t) => t.kind === kind && !t.locked)
+    const options = separate ? [] : p.tracks.filter((t) => t.kind === kind && !t.locked)
     const target = stream === 0 ? options.find((t) => t.id === preferred) : undefined
     const t =
       target ??
@@ -176,6 +185,75 @@ export function insert(p, a, start, preferred = '') {
   }
   if (!added.length) throw Error('El archivo no contiene pistas compatibles')
   return added[0]
+}
+/** @typedef {'start' | 'end' | 'new' | 'time'} Placement */
+/**
+ * @param {Project} p @param {Asset} a @param {Placement} placement
+ * @param {number} time @param {string} trackId
+ */
+function insertionPoint(p, a, placement, time, trackId) {
+  if (placement === 'new') return time
+  const target = p.tracks.find((t) => t.id === trackId)
+  if (!target) throw Error('Pista ausente')
+  if (target.locked) throw Error('Desbloqueá la pista de destino')
+  const kind = a.kind === 'audio' ? 'audio' : 'video'
+  if (target.kind !== kind) throw Error('Soltá el archivo sobre una pista de ' + kind)
+  if (placement === 'start') return 0
+  if (placement === 'end') return trackEnd(p, trackId)
+  if (placement === 'time') return time
+  throw Error('Destino inválido')
+}
+/**
+ * @param {Project} p @param {string} trackId @param {number} start
+ * @param {number} duration @param {boolean} prepend
+ */
+function shiftFollowing(p, trackId, start, duration, prepend) {
+  const lane = p.clips.filter((c) => c.track === trackId)
+  const following = lane.filter((c) => c.start >= start - 1e-5)
+  if (!following.length) return
+  const next = following.reduce((time, c) => Math.min(time, c.start), Infinity)
+  const atEdge = Math.abs(next - start) <= 1e-5 || lane.some((c) => Math.abs(end(c) - start) <= 1e-5)
+  if (!prepend && !atEdge) return
+  // A prepend preserves the leading gap. At a cut, use any available gap first.
+  const delta = prepend ? duration : start + duration - next
+  if (delta <= 1e-5) return
+  const groups = new Set(following.map((c) => c.group).filter(Boolean))
+  const clips = new Set(following)
+  for (const c of p.clips) if (groups.has(c.group)) clips.add(c)
+  unlocked(p, [...clips])
+  for (const [i, c] of p.clips.entries()) {
+    if (clips.has(c)) p.clips[i] = { ...c, start: c.start + delta }
+  }
+}
+/** @param {Project} p @param {Project} draft */
+function applyDrop(p, draft) {
+  for (const [i, c] of p.clips.entries()) {
+    if (c !== draft.clips[i]) c.start = draft.clips[i].start
+  }
+  p.clips.push(...draft.clips.slice(p.clips.length))
+  const tracks = new Map(p.tracks.map((t) => [t.id, t]))
+  p.tracks = draft.tracks.map((t) => {
+    const current = tracks.get(t.id)
+    if (!current) return t
+    if (current.name !== t.name) current.name = t.name
+    return current
+  })
+}
+/**
+ * Stage the shift and the new streams together. An occupied or locked linked
+ * channel must leave the original positions and track names intact.
+ * @param {Project} p @param {Asset} a @param {Placement} placement
+ * @param {number} [time] @param {string} [trackId]
+ */
+export function dropAsset(p, a, placement, time = 0, trackId = '') {
+  const start = insertionPoint(p, a, placement, time, trackId)
+  const draft = { ...p, tracks: p.tracks.map((t) => ({ ...t })), clips: [...p.clips] }
+  if (placement === 'start' || placement === 'time')
+    shiftFollowing(draft, trackId, start, initialDuration(a), placement === 'start')
+  const added = insert(draft, a, start, trackId, placement === 'new')
+  validate(draft)
+  applyDrop(p, draft)
+  return added
 }
 /** @param {Project} p @param {Clip} c @param {number} time @param {boolean} [single] */
 export function split(p, c, time, single = false) {
