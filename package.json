@@ -1,0 +1,17 @@
+{
+  "name": "cleave",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "tsc --noEmit",
+    "ui": "npm run check && esbuild web/app.ts --bundle --target=es2022 --outfile=dist/app.js",
+    "build": "npm run ui && cargo build --release",
+    "start": "npm run ui && cargo run"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

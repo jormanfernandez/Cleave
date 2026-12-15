@@ -1,0 +1,69 @@
+export type Kind = "video" | "audio" | "text"
+export interface Asset {
+  id: string
+  name: string
+  path: string
+  kind: "image" | "video" | "audio"
+  width: number
+  height: number
+  codec: string
+  bitrate: number
+  fps: number
+  duration: number
+  audio: {codec:string, label:string, bitrate:number}[]
+  bytes: number
+  hdr: boolean
+}
+export interface Track {
+  id: string
+  kind: Kind
+  name: string
+  gain: number
+  muted: boolean
+  locked: boolean
+}
+export interface Clip {
+  id: string
+  group: string
+  track: string
+  asset: string
+  stream: number
+  start: number
+  offset: number
+  duration: number
+  x: number
+  y: number
+  zoom: number
+  fit: "contain" | "cover"
+  crop: number[]
+  filter: string
+  blur: number
+  gain: number
+  text: string
+  size: number
+  color: string
+  box: boolean
+}
+export interface Project {
+  id: string
+  name: string
+  notes: string
+  ratio: number
+  master: number
+  assets: Asset[]
+  tracks: Track[]
+  clips: Clip[]
+  markers: number[]
+}
+export interface Preset {
+  resolution: number
+  encoder: string
+  codec: string
+  mode: string
+}
+export interface Job {
+  state: string
+  progress: number
+  message: string
+  output: string
+}

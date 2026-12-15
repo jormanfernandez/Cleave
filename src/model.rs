@@ -1,0 +1,97 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Audio {
+    pub codec: String,
+    pub label: String,
+    pub bitrate: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+    pub bitrate: u64,
+    pub fps: f64,
+    pub duration: f64,
+    pub audio: Vec<Audio>,
+    pub bytes: u64,
+    pub hdr: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub gain: f64,
+    pub muted: bool,
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: String,
+    pub group: String,
+    pub track: String,
+    pub asset: String,
+    pub stream: usize,
+    pub start: f64,
+    pub offset: f64,
+    pub duration: f64,
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+    pub fit: String,
+    pub crop: Vec<f64>,
+    pub filter: String,
+    pub blur: f64,
+    pub gain: f64,
+    pub text: String,
+    pub size: f64,
+    pub color: String,
+    #[serde(rename = "box")]
+    pub box_bg: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub notes: String,
+    pub ratio: f64,
+    pub master: f64,
+    pub assets: Vec<Asset>,
+    pub tracks: Vec<Track>,
+    pub clips: Vec<Clip>,
+    pub markers: Vec<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Preset {
+    pub resolution: u32,
+    pub encoder: String,
+    pub codec: String,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub state: String,
+    pub progress: f64,
+    pub message: String,
+    pub output: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Export {
+    pub project: Project,
+    pub preset: Preset,
+    pub titles: HashMap<String, String>,
+}
