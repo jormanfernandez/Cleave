@@ -71,6 +71,14 @@ Cleave puede copiar el flujo de video sin recodificar con un MP4 SDR completo, s
 
 ## Compilar desde el repositorio
 
+### Con doble clic
+
+Descomprimí el ZIP del repositorio en una carpeta de Windows x64 donde puedas escribir. Cerrá Cleave y abrí [`Compilar.cmd`](../Compilar.cmd). Dejá la ventana abierta hasta que termine. Para ejecutar el editor conservá `Cleave.exe` y la carpeta `bin` juntos.
+
+Este modo descarga las herramientas en una carpeta temporal de `.local`, verifica los archivos descargados y borra esa carpeta al finalizar. Necesita Internet cada vez que compilás. Para hacer cambios frecuentes, la opción manual permite reutilizar las herramientas y ejecutar las pruebas.
+
+### Manual
+
 Usá PowerShell en Windows x64, Node 24 y pnpm 11. Cerrá la aplicación antes de reemplazar el ejecutable.
 
 ```powershell

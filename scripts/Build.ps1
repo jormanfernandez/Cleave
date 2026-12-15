@@ -1,13 +1,15 @@
-[CmdletBinding()]
-param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust, [switch]$PrepareOnly, [switch]$NoInstall)
+﻿[CmdletBinding()]
+param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust, [switch]$PrepareOnly, [switch]$NoInstall, [switch]$Portable)
 
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility -Scope Local
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 function Assert-CleaveCommand([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "Falló $Name ($LASTEXITCODE)" }
 }
 function Get-CleaveTool([string]$Url, [string]$File, [string]$Sha256) {
     if (!(Test-Path -LiteralPath $File)) {
+        Write-Host "Descargando $(Split-Path -Leaf $File)..."
         curl.exe -fsSL --retry 2 -o $File $Url
         Assert-CleaveCommand 'curl'
     }
@@ -15,12 +17,13 @@ function Get-CleaveTool([string]$Url, [string]$File, [string]$Sha256) {
         throw "El SHA-256 no coincide para $File"
     }
 }
-function Install-CleaveMedia {
+function Install-CleaveMedia([string]$Downloads = '.local') {
     if (!(Test-Path bin/ffmpeg.exe) -and !(Test-Path bin/ffprobe.exe)) {
-        Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' '.local/ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
-        tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
+        $zip = Join-Path $Downloads 'ffmpeg.zip'
+        Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' $zip 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+        tar.exe -xf $zip -C bin --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
         Assert-CleaveCommand 'FFmpeg'
-        tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=1 '*/LICENSE' '*/README.txt'
+        tar.exe -xf $zip -C bin --strip-components=1 '*/LICENSE' '*/README.txt'
         Assert-CleaveCommand 'Documentación FFmpeg'
     }
     $hashes = @{
@@ -34,9 +37,9 @@ function Install-CleaveMedia {
     }
 }
 function Enable-CleaveRust {
-    $env:CARGO_HOME = "$root\.local\cargo"
-    $env:RUSTUP_HOME = "$root\.local\rustup"
-    $env:Path = "$env:CARGO_HOME\bin;$root\.local\llvm\bin;$env:Path"
+    $env:CARGO_HOME = "$PWD\.local\cargo"
+    $env:RUSTUP_HOME = "$PWD\.local\rustup"
+    $env:Path = "$env:CARGO_HOME\bin;$PWD\.local\llvm\bin;$env:Path"
     if (!(Test-Path .local/cargo/bin/cargo.exe)) {
         Get-CleaveTool 'https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-gnu/rustup-init.exe' '.local/rustup-init.exe' 'f6289656ce42e1099f3cbc6f10ef6321dfde54773faf599dd36fd3b1f07d9103'
         & .local/rustup-init.exe -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-gnu --default-toolchain 1.100.1 --component rustfmt
@@ -66,23 +69,37 @@ function New-CleaveShortcut {
     $link.Save()
 }
 
-$vars = 'Path','CARGO_HOME','RUSTUP_HOME','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER'
+function Invoke-CleavePnpm {
+    if ($Portable) { & '.local\node.exe' '.local\pnpm\bin\pnpm.mjs' @args }
+    else { pnpm @args }
+}
+
+$vars = 'Path','CARGO_HOME','RUSTUP_HOME','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER','CARGO_TARGET_DIR','PNPM_HOME'
 $saved = @{}
 foreach ($key in $vars) { $saved[$key] = [Environment]::GetEnvironmentVariable($key) }
+$scratch = $null
 Push-Location -LiteralPath $root
 try {
     New-Item -ItemType Directory -Path '.local','bin' -Force | Out-Null
-    if ($LocalRust -or !(Get-Command cargo -ErrorAction SilentlyContinue)) { Enable-CleaveRust }
-    Install-CleaveMedia
-    pnpm install --frozen-lockfile --ignore-scripts
+    if ($Portable) {
+        if ($Test -or $PrepareOnly -or $NoInstall) { throw 'Usá -Portable solo para generar el ejecutable.' }
+        . "$PSScriptRoot\Portable.ps1"
+        $scratch = New-CleaveWorkspace
+        Install-CleaveMedia $scratch
+        Initialize-CleaveWorkspace $scratch
+    } else {
+        Install-CleaveMedia
+    }
+    if ($Portable -or $LocalRust -or !(Get-Command cargo -ErrorAction SilentlyContinue)) { Enable-CleaveRust }
+    Invoke-CleavePnpm install --frozen-lockfile --ignore-scripts
     Assert-CleaveCommand 'pnpm install'
     if ($PrepareOnly) { return }
-    pnpm run ui
+    Invoke-CleavePnpm run ui
     Assert-CleaveCommand 'TypeScript'
     if ($Test) {
         node scripts/Icon.mjs --check
         Assert-CleaveCommand 'Ícono de Windows'
-        pnpm test
+        Invoke-CleavePnpm test
         Assert-CleaveCommand 'Timeline tests'
         cargo test --locked -- --include-ignored
         Assert-CleaveCommand 'Cargo tests'
@@ -100,10 +117,11 @@ try {
     cargo build --release --locked
     Assert-CleaveCommand 'Cargo release'
     if ($NoInstall) { return }
-    Copy-Item -LiteralPath target/release/cleave.exe -Destination Cleave.exe -Force
+    Copy-Item -LiteralPath target/release/cleave.exe -Destination "$root\Cleave.exe" -Force
     if ($Shortcut) { New-CleaveShortcut }
     Write-Output "Listo en $root\Cleave.exe"
 } finally {
     Pop-Location
     foreach ($key in $vars) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+    if ($scratch) { Remove-CleaveWorkspace $scratch }
 }

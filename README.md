@@ -1,6 +1,10 @@
 # Cleave
 
-Editor de video local para Windows. Recortá tus grabaciones, cambiá el encuadre, agregá títulos y mezclá pistas de audio. Cleave usa [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano y exporta a MP4 con audio estéreo.
+> **Disclaimer**
+>
+> Este es un slop video editing tool que Codex me ayudó a implementar, ya que estaba podrido de usar herramientas de video que querían que pagaras por cada cosa, y las gratis eran aún peores. Así que mandé este, que se ajusta justo a lo que necesito. Lo que no necesito está como opcional, experimental o directamente no implementado... Si te sirve, usalo sin drama. Si no te sirve, tampoco es que quiero reemplazar a Adobe Premiere.
+
+Cleave es un editor sencillo de videos para Windows. Podés recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
 
 ![Cleave 0.4.0 con un montaje de Helldivers 2 y pistas de títulos, video y audio](docs/images/editor.png)
 
@@ -20,7 +24,6 @@ Los proyectos se guardan en `%LOCALAPPDATA%\Cleave\Proyectos`. Conservá los ori
 
 - **Windows 11 x64 con Microsoft Edge** · Probado con Radeon RX 9070 XT y AMD AMF en AV1, HEVC y H.264.
 - **Windows 10 x64** · Sin verificar.
-- **macOS y Linux** · Sin soporte.
 - **NVIDIA NVENC y Intel Quick Sync** · Experimentales, pendientes de prueba con esas GPU.
 
 ## Atajos
@@ -41,7 +44,11 @@ Los proyectos se guardan en `%LOCALAPPDATA%\Cleave\Proyectos`. Conservá los ori
 
 ## Compilar
 
-Necesitás Windows x64, Node.js 24 y pnpm 11. Cerrá Cleave y ejecutá este comando en PowerShell desde la raíz del repositorio.
+Cerrá Cleave antes de compilar. Si descargaste el repositorio como ZIP, descomprimilo primero.
+
+**Con doble clic** · Abrí [`Compilar.cmd`](Compilar.cmd) en Windows x64 con conexión a Internet. Descarga y verifica las herramientas, genera `Cleave.exe` y limpia los temporales. No necesitás instalar Node.js, pnpm ni Rust. Conservá la carpeta `bin` junto al ejecutable.
+
+**Manual** · Necesitás Windows x64, Node.js 24 y pnpm 11. Ejecutá este comando en PowerShell desde la raíz del repositorio.
 
 ```powershell
 .\scripts\Build.ps1 -LocalRust -Test -Shortcut
@@ -56,6 +63,6 @@ El script prepara Rust y FFmpeg, ejecuta las pruebas, genera `Cleave.exe` y crea
 - [TypeScript](https://github.com/microsoft/TypeScript) · [Lucide](https://github.com/lucide-icons/lucide) ([licencia](LICENSE-lucide.txt))
 - [Node.js](https://github.com/nodejs/node) · [pnpm](https://github.com/pnpm/pnpm) · [esbuild](https://github.com/evanw/esbuild) · [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) · [Playwright](https://github.com/microsoft/playwright)
 
-## Disclaimer
+## Licencia
 
-> Este es un slop video editing tool que Codex me ayudó a implementar, ya que estaba podrido de usar herramientas de video que querían que pagaras por cada cosa, y las gratis eran aún peores. Así que mandé este, que se ajusta justo a lo que necesito. Lo que no necesito está como opcional, experimental o directamente no implementado... Si te sirve, usalo sin drama. Si no te sirve, tampoco es que quiero reemplazar a Adobe Premiere.
+Podés usar el código de Cleave gratis, modificarlo como quieras y distribuir tus versiones. La [licencia MIT](LICENSE) pide que conserves el aviso de autoría y la licencia. Los componentes de terceros mantienen sus propias licencias.
