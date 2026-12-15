@@ -67,7 +67,7 @@ fn texture_path_keeps_hardware_frames_through_the_video_output() -> Result<()> {
             "-hwaccel_output_format",
             "d3d11",
             "-extra_hw_frames",
-            "10"
+            "34"
         ]));
     assert!(args.contains(&"-noaccurate_seek") && !args.contains(&"-t"));
     let graph = fs::read_to_string(dir.path().join("graph.txt"))?;

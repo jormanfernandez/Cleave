@@ -42,10 +42,10 @@ function Enable-CleaveRust {
         & .local/rustup-init.exe -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-gnu --default-toolchain 1.100.1 --component rustfmt
         Assert-CleaveCommand 'Rust'
     }
-    if (!(Test-Path .local/llvm/bin/dlltool.exe)) {
+    if (!(Test-Path .local/llvm/bin/dlltool.exe) -or !(Test-Path .local/llvm/bin/llvm-rc.exe) -or !(Test-Path .local/llvm/bin/llvm-cvtres.exe)) {
         Get-CleaveTool 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip' '.local/llvm.zip' '89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158'
         New-Item -ItemType Directory -Path .local/llvm -Force | Out-Null
-        tar.exe -xf .local/llvm.zip -C .local/llvm --strip-components=1 '*/bin/dlltool.exe' '*/bin/llvm-dlltool.exe' '*/bin/libLLVM-23.dll' '*/bin/libc++.dll' '*/bin/libunwind.dll' '*/bin/libwinpthread-1.dll' '*/bin/libffi-8.dll'
+        tar.exe -xf .local/llvm.zip -C .local/llvm --strip-components=1 '*/bin/dlltool.exe' '*/bin/llvm-dlltool.exe' '*/bin/llvm-rc.exe' '*/bin/llvm-cvtres.exe' '*/bin/libLLVM-23.dll' '*/bin/libc++.dll' '*/bin/libunwind.dll' '*/bin/libwinpthread-1.dll' '*/bin/libffi-8.dll'
         Assert-CleaveCommand 'LLVM MinGW'
     }
     $sysroot = rustc --print sysroot
@@ -61,7 +61,7 @@ function New-CleaveShortcut {
     }
     $link.TargetPath = "$root\Cleave.exe"
     $link.WorkingDirectory = $root
-    $link.IconLocation = "$root\web\cleave.ico,0"
+    $link.IconLocation = "$root\Cleave.exe,0"
     $link.Description = 'Cleave · Editor de video local'
     $link.Save()
 }
@@ -80,6 +80,8 @@ try {
     pnpm run ui
     Assert-CleaveCommand 'TypeScript'
     if ($Test) {
+        node scripts/Icon.mjs --check
+        Assert-CleaveCommand 'Ícono de Windows'
         pnpm test
         Assert-CleaveCommand 'Timeline tests'
         cargo test --locked -- --include-ignored

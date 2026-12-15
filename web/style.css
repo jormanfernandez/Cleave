@@ -214,9 +214,9 @@ small,
   font-weight: 700;
   margin-right: 5px;
 }
-.brand svg {
-  width: 30px;
-  height: 30px;
+.app-mark {
+  margin-left: 10px;
+  flex: none;
 }
 .divider {
   height: 21px;
@@ -813,6 +813,16 @@ kbd {
   }
   .divider {
     margin: 0 6px;
+  }
+}
+@media (max-width: 1010px) {
+  .top .name {
+    position: static;
+    transform: none;
+    flex: 1;
+  }
+  .top .grow {
+    display: none;
   }
 }
 @media (max-height: 670px) {

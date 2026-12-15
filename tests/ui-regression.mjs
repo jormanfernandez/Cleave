@@ -69,6 +69,17 @@ try {
 
   await page.goto(url)
   await saved()
+  for (const width of [780, 1011, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const fits = await page.evaluate(async () => {
+      const mark = document.querySelector('.app-mark')
+      await mark.decode()
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
+      return mark.naturalWidth > 0 && rect('#export').right <= rect('.app-mark').left &&
+        rect('.app-mark').right <= innerWidth && rect('#name').right <= rect('#undo').left
+    })
+    assert(fits, 'La marca debe quedar visible sin tapar controles a ' + width + ' px')
+  }
   await hold('list')
   await page.click('#projects')
   await pending()

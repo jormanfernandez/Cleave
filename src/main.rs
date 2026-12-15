@@ -8,6 +8,8 @@ mod model;
 mod render;
 mod storage;
 mod studio;
+#[cfg(windows)]
+mod taskbar;
 mod worker;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -216,7 +218,7 @@ fn launch(url: &str, home: &Path) -> Result<()> {
         .map(|s| PathBuf::from(s).join("Microsoft/Edge/Application/msedge.exe"))
         .find(|p| p.is_file())
         .context("Cleave necesita Microsoft Edge para la ventana de edición.")?;
-    std::process::Command::new(edge)
+    let _window = std::process::Command::new(edge)
         .arg(format!("--app={url}"))
         .arg(format!(
             "--user-data-dir={}",
@@ -232,6 +234,8 @@ fn launch(url: &str, home: &Path) -> Result<()> {
             "--window-size=1500,940",
         ])
         .spawn()?;
+    #[cfg(windows)]
+    taskbar::attach(_window.id(), url);
     Ok(())
 }
 fn run() -> Result<()> {

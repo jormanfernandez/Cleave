@@ -314,7 +314,9 @@ impl<'a> Graph<'a> {
             if (accelerate || self.direct.is_some()) && self.accelerated_input == Some(index) {
                 cmd.args(["-hwaccel", "d3d11va"]);
                 if self.direct.is_some() {
-                    cmd.args(["-hwaccel_output_format", "d3d11", "-extra_hw_frames", "10"]);
+                    // D3D11VA and AMF hold surfaces concurrently. A 24-surface AV1
+                    // pool ran out during sustained 4K60. Reserve 48 on this path.
+                    cmd.args(["-hwaccel_output_format", "d3d11", "-extra_hw_frames", "34"]);
                 }
             } else {
                 cmd.args(["-threads", if self.inputs.len() > 2 { "3" } else { "0" }]);

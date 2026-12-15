@@ -2,7 +2,10 @@
 
 Proyecto personal de edición de video local para Windows 11 x64, optimizado para una **AMD Radeon RX 9070 XT de 16 GB**, Ryzen 7 5700X3D y 32 GB de RAM. El caso principal son grabaciones AV1 4K a 60 fps de AMD Adrenalin. Abre una ventana independiente con Microsoft Edge. El motor usa Rust, FFmpeg y FFprobe. La interfaz y sus íconos están incluidos en el ejecutable.
 
-## Versión 0.3
+## Versión 0.3.1
+
+- El ícono de Cleave está incorporado al ejecutable en 12 tamaños. Al abrir el editor, la ventana usa el ejecutable local como destino para el anclaje a la barra de tareas.
+- Se amplió la reserva de cuadros para las exportaciones D3D11 directas. Ver la [prueba de estabilidad con AV1 4K60](docs/ESTABILIDAD-0.3.md).
 
 - Al importar o elegir el destino de un MP4 o PNG, el selector de Windows se muestra al frente hasta que lo cerrás.
 - El botón de disco junto al teclado permite ver el espacio utilizado y limpiar temporales. Al iniciar y al abrir un proyecto, Cleave busca vistas previas abandonadas.
@@ -54,7 +57,7 @@ Para unir dos fragmentos deben ser contiguos en el material de origen y conserva
 - Para archivos copiados desde el Explorador, Cleave compara la lista, los nombres y los tamaños antes de usar las rutas originales. Si no puede identificarlos, guarda una copia local. Las copias, capturas pegadas y fotogramas se conservan en `%LOCALAPPDATA%\Cleave\Medios`. Deshacer una inserción conserva esos archivos para poder rehacerla y abrir otros proyectos que los usen.
 - Los originales se leen localmente. Los videos compatibles se reproducen por rangos. Para material incompatible puede hacer falta una copia temporal de vista previa o una extracción de audio. La exportación usa los originales.
 - Las formas de onda se dibujan al ver hasta tres minutos de un clip. Acercá el zoom en tomas largas. La miniatura identifica el archivo, no el instante exacto del corte.
-- El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. La carpeta `web` contiene el ícono del acceso directo. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
+- El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
 
 ## Espacio en disco
 
@@ -90,6 +93,8 @@ Usá PowerShell en Windows x64, Node 24 y pnpm 11. Cerrá la aplicación antes d
 El script descarga las herramientas necesarias con verificación SHA-256, usa Rust GNU local en `.local`, prepara los binarios multimedia en `bin` y genera `Cleave.exe` en la raíz. Si ya disponés de Rust con su linker podés omitir `-LocalRust`. `-Shortcut` crea el acceso directo en el escritorio. `-PrepareOnly` prepara las dependencias y `-NoInstall` permite compilar sin reemplazar el ejecutable en uso. `-Test` incluye pruebas de edición, render y un recorrido en Edge con material sintético. Para el recorrido con material propio, indicá la ruta de un MP4 audiovisual 16:9 de al menos siete segundos en la variable de entorno `CLEAVE_SAMPLE`.
 
 Después de modificar la interfaz ejecutá `pnpm run ui` antes de compilar con Cargo. Los recursos se incluyen en tiempo de compilación. Las pruebas de navegador se ejecutan contra una compilación debug con proyectos de prueba aislados y sin abrir selectores de archivos del usuario.
+
+La fuente del ícono es `assets/cleave.png`. Si la cambiás, ejecutá `node scripts/Icon.mjs` para regenerar `web/cleave.ico`. El script de compilación local prepara LLVM RC y CVTRES para Rust GNU x64. Si usás un entorno GNU propio, incluí esas dos herramientas en el PATH. Con MSVC se usa el compilador de recursos del SDK de Windows.
 
 Con el entorno Rust preparado, `cargo test --locked --features native-dialog-tests dialogs:: -- --ignored` abre y cancela dos selectores reales de Windows para verificar su posición. La prueba requiere un escritorio interactivo.
 
