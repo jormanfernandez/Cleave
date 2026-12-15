@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cleave</title>
+    <link rel="icon" href="cleave.ico" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="tracks.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <svg viewBox="0 0 36 32" aria-hidden="true">
+          <path fill="#76f1cd" d="M11 3H35L28 12H11L2 24z" />
+          <path fill="#48c9b4" d="M2 29L11 16H33L24 29z" /></svg
+        >Cleave
+      </div>
+      <span class="divider"></span>
+      <button id="projects" title="Abrir o crear proyecto">
+        <i data-i="FolderOpen"></i>Proyectos<i data-i="ChevronDown"></i>
+      </button>
+      <div class="name">
+        <input id="name" aria-label="Nombre del proyecto" maxlength="120" autocomplete="off" /><small
+          id="saved"
+        ></small>
+      </div>
+      <div class="grow"></div>
+      <button id="undo" title="Deshacer (Ctrl + Z)"><i data-i="Undo2"></i></button>
+      <button id="redo" title="Rehacer (Ctrl + Y)"><i data-i="Redo2"></i></button>
+      <button id="help" title="Atajos y ayuda (?)"><i data-i="Keyboard"></i></button>
+      <span class="divider"></span>
+      <button class="primary" id="export"><i data-i="ArrowUpFromLine"></i>Exportar</button>
+    </header>
+    <main>
+      <aside class="panel library">
+        <div class="tabs">
+          <button id="tabMedia" class="active"><i data-i="Files"></i>Medios</button
+          ><button id="tabNotes"><i data-i="NotebookPen"></i>Notas</button>
+        </div>
+        <section id="media">
+          <button id="import" class="border"><i data-i="Plus"></i>Importar archivos</button>
+          <div id="assets"></div>
+          <div class="foot" id="foot"></div>
+        </section>
+        <section id="notesPane" hidden>
+          <textarea
+            id="notes"
+            placeholder="Anotá ideas, tiempos o cambios para este proyecto…"
+            aria-label="Notas del proyecto"
+          ></textarea
+          ><small>Se guardan con el proyecto</small>
+        </section>
+      </aside>
+      <section class="panel monitor">
+        <div class="monitor-bar">
+          <span class="eyebrow">Vista previa</span><span class="grow"></span><span id="spec"></span
+          ><button id="fullscreen" title="Pantalla completa"><i data-i="Maximize"></i></button>
+        </div>
+        <div id="stage">
+          <canvas id="screen" width="960" height="540"></canvas>
+          <div id="empty">
+            <svg viewBox="0 0 170 96" class="reel" aria-hidden="true">
+              <g fill="#171d24" stroke="#35434b">
+                <rect x="25" y="20" width="99" height="60" rx="8" transform="rotate(-14 75 50)" />
+                <rect x="46" y="16" width="99" height="60" rx="8" transform="rotate(12 95 46)" />
+              </g>
+              <rect x="34" y="17" width="102" height="62" rx="7" fill="#1b272b" stroke="#5a9388" />
+              <path stroke="#42675e" stroke-width="4" stroke-dasharray="6 4" d="M42 24h86M42 72h86" />
+              <path fill="#79e7c6" d="M77 34Q77 31 80 33L101 46Q104 48 101 50L80 63Q77 65 77 62Z" />
+            </svg>
+            <h1>Empezá tu montaje</h1>
+            <p>El primer archivo se agrega a la línea de tiempo.</p>
+            <button id="start" class="primary"><i data-i="FolderPlus"></i>Elegir archivos</button>
+          </div>
+        </div>
+        <div class="transport">
+          <div class="clock">
+            <input
+              id="position"
+              aria-label="Posición del cabezal"
+              title="Ir a un tiempo (hh:mm:ss.mmm)"
+              value="00:00:00.000"
+            /><span>/</span><span id="duration">00:00:00.000</span>
+          </div>
+          <div class="playback">
+            <button id="home" title="Inicio"><i data-i="SkipBack"></i></button>
+            <button id="prev" title="Fotograma anterior (←)"><i data-i="StepBack"></i></button>
+            <button id="play" title="Reproducir o pausar (Espacio)"><i data-i="Play"></i></button>
+            <button id="next" title="Siguiente fotograma (→)"><i data-i="StepForward"></i></button>
+            <button id="end" title="Final"><i data-i="SkipForward"></i></button>
+          </div>
+          <button id="ratio" title="Cambiar formato del lienzo">
+            <i data-i="Proportions"></i><span>Original</span>
+          </button>
+        </div>
+      </section>
+      <aside class="panel inspector">
+        <div class="tabs">
+          <button id="tabClip"><i data-i="SlidersHorizontal"></i>Clip</button
+          ><button id="tabProject" class="active"><i data-i="Settings2"></i>Proyecto</button>
+        </div>
+        <div id="settings"></div>
+      </aside>
+    </main>
+    <div id="grip" title="Arrastrá para ajustar la altura"></div>
+    <section class="panel" id="tracks"></section>
+    <dialog id="dialog">
+      <div class="dialog-header">
+        <h2></h2>
+        <button id="close" title="Cerrar"><i data-i="X"></i></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

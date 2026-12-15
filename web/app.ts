@@ -1,0 +1,463 @@
+import type { Asset, Clip, Kind, Project } from './types'
+import * as T from './timeline.mjs'
+import { Tracks } from './tracks'
+import { Preview } from './preview'
+import { Inspector } from './inspector'
+import { cropEditor } from './crop'
+import { Projects } from './projects'
+import { exporting, showExport } from './export'
+import {
+  $,
+  input,
+  api,
+  bindIcons,
+  icon,
+  html,
+  bytes,
+  clock,
+  seconds,
+  notify,
+  modal,
+  dialog,
+  ratioLabel,
+  videoRate,
+} from './common'
+
+let p = T.project('Sin título')
+let selected = '',
+  time = 0
+let recentAssets = ''
+type Revision = { snapshot: Project; selection: string }
+const before: Revision[] = [],
+  after: Revision[] = []
+const current = () => p
+const clip = () => p.clips.find((c) => c.id === selected)
+const button = (id: string) => $<HTMLButtonElement>(id)
+const canvas = $<HTMLCanvasElement>('screen')
+const projects = new Projects(current, load)
+bindIcons()
+const tracks = new Tracks($('tracks'), {
+  project: current,
+  selected: () => selected,
+  time: () => time,
+  edit,
+  action,
+  notify,
+  select,
+  seek,
+})
+const preview = new Preview(canvas, {
+  project: current,
+  time: () => time,
+  tick,
+  notify,
+  state: (playing) => {
+    $('play').innerHTML = icon(playing ? 'Pause' : 'Play')
+  },
+  url: (a, s) => (s === undefined ? 'media/' : 'audio-' + s + '/') + a.id,
+  proxy: async (a) => {
+    await api('proxy', a.id)
+    return 'proxy/' + a.id
+  },
+})
+const inspector = new Inspector({ project: current, clip, edit, action, live: () => preview.refresh() })
+
+function select(id: string) {
+  selected = id
+  inspector.show(id ? 'clip' : 'project')
+}
+function load(project: Project) {
+  preview.pause()
+  p = project
+  selected = ''
+  time = 0
+  before.length = after.length = 0
+  mediaTab(true)
+  render()
+  seek(0)
+}
+function edit(fn: (project: Project) => void, selectId?: string) {
+  const old = structuredClone(p)
+  const prior = selected
+  try {
+    fn(p)
+    T.validate(p)
+    if (selectId !== undefined) selected = selectId
+    before.push({ snapshot: old, selection: prior })
+    if (before.length > 80) before.shift()
+    after.length = 0
+    projects.changed()
+  } catch (e) {
+    p = old
+    selected = prior
+    notify(e)
+  }
+  render()
+}
+function history(from: Revision[], to: Revision[]) {
+  const next = from.pop()
+  if (!next) return
+  preview.pause()
+  to.push({ snapshot: p, selection: selected })
+  next.snapshot.notes = p.notes
+  p = next.snapshot
+  selected = next.selection
+  projects.changed()
+  render()
+  if (selected) inspector.show('clip')
+}
+function tick(t: number) {
+  time = t
+  if (document.activeElement !== input('position')) input('position').value = clock(t)
+  tracks.tick(t)
+}
+function seek(t: number) {
+  preview.pause()
+  preview.seek(t)
+}
+function resize() {
+  const stage = $('stage'),
+    r = T.aspect(p)
+  const width = Math.max(1, Math.min(stage.clientWidth - 12, (stage.clientHeight - 12) * r))
+  const scale = Math.min(window.devicePixelRatio, 1600 / width, (1000 * r) / width)
+  const w = Math.round(width * scale),
+    h = Math.round((width * scale) / r)
+  if (w !== canvas.width || h !== canvas.height) {
+    canvas.width = w
+    canvas.height = h
+    canvas.style.width = width + 'px'
+    canvas.style.height = width / r + 'px'
+    preview.refresh()
+  }
+}
+function render() {
+  if (!clip()) selected = ''
+  document.title = p.name + ' — Cleave'
+  input('name').value = p.name
+  input('notes').value = p.notes
+  button('undo').disabled = !before.length
+  button('redo').disabled = !after.length
+  const has = p.clips.length > 0
+  for (const id of ['export', 'play', 'home', 'end', 'next', 'prev']) button(id).disabled = !has
+  $('duration').textContent = clock(T.length(p))
+  $('empty').hidden = has
+  canvas.hidden = !has
+  $('empty').querySelector('h1')!.textContent = p.assets.length ? 'Agregá un clip' : 'Empezá tu montaje'
+  $('empty').querySelector('p')!.textContent = p.assets.length
+    ? 'Arrastrá un medio a la línea de tiempo o hacé doble clic.'
+    : 'El primer archivo se agrega a la línea de tiempo.'
+  $('start').hidden = !!p.assets.length
+  $('spec').textContent = T.dimensions(p).join(' × ') + '  ·  ' + videoRate(T.fps(p))
+  $('ratio').querySelector('span')!.textContent = ratioLabel(p.ratio)
+  resize()
+  renderMedia()
+  tracks.render()
+  inspector.render()
+  preview.refresh()
+  tick(time)
+}
+
+function mediaTab(media: boolean) {
+  $('tabMedia').classList.toggle('active', media)
+  $('tabNotes').classList.toggle('active', !media)
+  $('media').hidden = !media
+  $('notesPane').hidden = media
+}
+function renderMedia() {
+  const key = p.id + p.assets.map((a) => a.id).join(',')
+  if (key === recentAssets) return
+  recentAssets = key
+  const n = p.assets.length
+  $('foot').textContent = n
+    ? n + (n === 1 ? ' archivo' : ' archivos') + ' · ' + bytes(p.assets.reduce((v, a) => v + a.bytes, 0))
+    : 'MP4, MOV, MKV, imágenes y audio'
+  $('assets').innerHTML = n
+    ? ''
+    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Importá videos, imágenes o audio para este proyecto.</small></div>`
+  for (const a of p.assets) {
+    const card = document.createElement('article')
+    card.className = 'asset'
+    card.draggable = true
+    card.title =
+      a.path +
+      '\n' +
+      (a.kind === 'video' ? videoRate(a.fps) + ' · ' + (a.bitrate / 1e6).toFixed(1) + ' Mb/s · ' : '') +
+      bytes(a.bytes) +
+      '\nDoble clic para agregar al final'
+    card.ondragstart = (e) => {
+      e.dataTransfer!.setData('application/x-cleave', a.id)
+      e.dataTransfer!.effectAllowed = 'copy'
+    }
+    card.ondblclick = (e) => {
+      if (!(e.target as Element).closest('button')) add(a, T.length(p))
+    }
+    const details = [
+      a.codec.toUpperCase(),
+      a.width ? a.width + ' × ' + a.height : '',
+      a.kind === 'image' ? '' : clock(a.duration).slice(0, -4),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    card.innerHTML = `<div class="thumb">${a.kind === 'audio' ? icon('Music2') : `<img draggable="false" loading="lazy" alt="" src="thumb/${a.id}">`}</div>
+      <div class="meta"><b class="ellipsis">${html(a.name)}</b><small>${html(details)}</small>
+      <div><button class="here" title="Insertar en el cabezal">${icon('PlusCircle')} Insertar</button>
+      <button class="append" title="Agregar al final">${icon('ArrowRightToLine')} Al final</button></div></div>`
+    card.querySelector<HTMLButtonElement>('.here')!.onclick = () => add(a, T.frame(p, time))
+    card.querySelector<HTMLButtonElement>('.append')!.onclick = () => add(a, T.length(p))
+    $('assets').append(card)
+  }
+}
+function add(a: Asset | null, start: number, track = '') {
+  preview.pause()
+  edit(() => {
+    selected = T.insert(p, a, start, track).id
+  })
+  if (selected) {
+    seek(start)
+    inspector.show('clip')
+  }
+}
+async function ingest() {
+  if (button('import').disabled) return
+  preview.pause()
+  button('import').disabled = button('start').disabled = true
+  $('foot').textContent = 'Leyendo metadatos…'
+  try {
+    const { assets, errors } = await api<{ assets: Asset[]; errors: string[] }>('import')
+    if (assets.length) {
+      const first = !p.clips.length
+      edit(() => {
+        for (const a of assets) if (!p.assets.some((b) => b.path === a.path)) p.assets.push(a)
+        if (first) {
+          const a = p.assets.find((b) => b.path === assets[0].path)!
+          selected = T.insert(p, a, 0).id
+          if (p.name === 'Sin título') p.name = a.name.replace(/\.[^.]+$/, '')
+        }
+      })
+      if (first) {
+        seek(0)
+        inspector.show('clip')
+      }
+    }
+    if (errors.length) notify(errors.join('\n'))
+  } finally {
+    button('import').disabled = button('start').disabled = false
+    recentAssets = ''
+    renderMedia()
+  }
+}
+function action(key: string) {
+  if (key === 'undo') return history(before, after)
+  if (key === 'redo') return history(after, before)
+  if (key === 'text') return add(null, T.frame(p, time))
+  if (key.startsWith('add-'))
+    return edit(() => {
+      T.newTrack(p, key.slice(4) as Kind)
+    })
+  if (key.startsWith('insert:')) {
+    const [, id, start, track] = key.split(':')
+    const a = p.assets.find((a) => a.id === id)
+    if (a) add(a, +start, track)
+    return
+  }
+  const pos = T.frame(p, time)
+  if (key === 'marker')
+    return edit(() => {
+      const idx = p.markers.findIndex((t) => Math.abs(t - pos) < 0.5 / T.fps(p))
+      if (idx >= 0) p.markers.splice(idx, 1)
+      else p.markers.push(pos)
+    })
+  const c = clip()
+  if (!c) return notify('Seleccioná un clip de la línea de tiempo')
+  preview.pause()
+  if (key === 'crop') {
+    const asset = p.assets.find((a) => a.id === c.asset)
+    const frame = preview.sourceFrame(c.id)
+    if (!frame || !asset) return notify('Ubicá el cabezal en este clip y esperá a que aparezca la imagen.')
+    return cropEditor(asset, c, frame, (crop, ratio) =>
+      edit(() => {
+        if (ratio && (ratio < 0.125 || ratio > 8)) throw Error('Proporción fuera del rango 1:8 a 8:1')
+        c.crop = crop
+        if (ratio) {
+          p.ratio = ratio
+          c.x = c.y = 0.5
+          c.zoom = 1
+          c.fit = 'contain'
+        }
+      }),
+    )
+  }
+  edit(() => {
+    if (key === 'split' || key === 'single') selected = T.split(p, c, pos, key === 'single').id
+    if (key === 'join') T.join(p, c, true)
+    if (key === 'unlink' || key === 'delete') {
+      const group = T.linked(p, c)
+      T.unlocked(p, group)
+      if (key === 'unlink') group.forEach((v) => (v.group = ''))
+      else p.clips = p.clips.filter((v) => !group.includes(v))
+    }
+  })
+}
+
+function help() {
+  const tips = [
+    ['Espacio', 'Reproducir o pausar'],
+    ['←  →', 'Avanzar o retroceder un fotograma'],
+    ['S  /  Mayús + S', 'Dividir el grupo o solo esta pista'],
+    ['U', 'Desvincular video y audio'],
+    ['J', 'Unir desde el corte izquierdo y cerrar el hueco'],
+    ['T  /  M', 'Insertar título o alternar marcador'],
+    ['Supr', 'Eliminar la selección y sus vínculos'],
+    ['Ctrl + Z  /  Y', 'Deshacer o rehacer'],
+    ['Ctrl + I  /  S', 'Importar o guardar'],
+    ['Ctrl + rueda', 'Ampliar la línea de tiempo'],
+    ['Alt + arrastrar', 'Mover sin imán'],
+  ]
+  modal(
+    'Atajos de edición',
+    tips.map(([k, v]) => `<div class="tip"><span>${v}</span><kbd>${k}</kbd></div>`).join('') +
+      '<p>Arrastrá los extremos de un clip para recortarlo. Arrastrá la imagen o el título seleccionado en la vista previa para moverlo. Doble clic en el nombre de una pista para cambiarlo.</p>',
+  )
+}
+function keyboard(e: KeyboardEvent) {
+  if (dialog.open) return
+  const key = e.key.toLowerCase()
+  const field =
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement ||
+    (e.target as HTMLElement)?.isContentEditable
+  if (e.ctrlKey && key === 's') {
+    e.preventDefault()
+    if (field) (e.target as HTMLElement).blur()
+    void projects.flush().catch(notify)
+    return
+  }
+  if (field) {
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.target.blur()
+    return
+  }
+  const ctrl: Record<string, string> = { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', i: 'import' }
+  const shortcuts: Record<string, string> = {
+    ' ': 'play',
+    arrowleft: 'prev',
+    arrowright: 'next',
+    home: 'home',
+    end: 'end',
+    s: e.shiftKey ? 'single' : 'split',
+    j: 'join',
+    m: 'marker',
+    delete: 'delete',
+    u: 'unlink',
+    t: 'text',
+    '?': 'help',
+  }
+  const op = (e.ctrlKey ? ctrl : shortcuts)[key]
+  if (!op || e.altKey) return
+  e.preventDefault()
+  if (e.repeat && op !== 'prev' && op !== 'next') return
+  if (['play', 'prev', 'next', 'home', 'end', 'help', 'import'].includes(op)) $(op).click()
+  else action(op)
+}
+function moveOnCanvas(e: PointerEvent) {
+  const c = clip()
+  if (!c || T.track(p, c).kind === 'audio' || T.track(p, c).locked || time < c.start || time > T.end(c))
+    return
+  preview.pause()
+  const { x, y } = c
+  const rect = canvas.getBoundingClientRect()
+  canvas.setPointerCapture(e.pointerId)
+  canvas.onpointermove = (m) => {
+    c.x = T.clamp(x + (m.clientX - e.clientX) / rect.width, 0, 1)
+    c.y = T.clamp(y + (m.clientY - e.clientY) / rect.height, 0, 1)
+    preview.refresh()
+  }
+  canvas.onlostpointercapture = () => {
+    canvas.onpointermove = null
+    const dest = { x: c.x, y: c.y }
+    c.x = x
+    c.y = y
+    if (dest.x !== x || dest.y !== y) edit(() => Object.assign(c, dest))
+  }
+}
+
+function controls() {
+  $('tabMedia').onclick = () => mediaTab(true)
+  $('tabNotes').onclick = () => mediaTab(false)
+  input('notes').oninput = () => {
+    p.notes = input('notes').value
+    projects.changed()
+  }
+  input('name').onchange = () => {
+    const name = input('name').value.trim() || p.name
+    edit(() => (p.name = name))
+  }
+  $('start').onclick = $('import').onclick = () => void ingest().catch(notify)
+  $('projects').onclick = () => {
+    preview.pause()
+    void projects.show().catch(notify)
+  }
+  $('close').onclick = () => dialog.close()
+  dialog.oncancel = (e) => {
+    if (exporting()) e.preventDefault()
+  }
+  $('undo').onclick = () => action('undo')
+  $('redo').onclick = () => action('redo')
+  $('help').onclick = () => {
+    preview.pause()
+    help()
+  }
+  $('export').onclick = () => {
+    preview.pause()
+    showExport(p)
+  }
+  $('play').onclick = () => preview.toggle()
+  $('home').onclick = () => seek(0)
+  $('end').onclick = () => seek(T.length(p))
+  $('prev').onclick = () => seek(T.frame(p, time - 1 / T.fps(p)))
+  $('next').onclick = () => seek(Math.min(T.length(p), T.frame(p, time + 1 / T.fps(p))))
+  input('position').onfocus = () => {
+    preview.pause()
+    input('position').select()
+  }
+  input('position').onchange = () => {
+    try {
+      seek(seconds(input('position').value))
+    } catch (e) {
+      notify(e)
+    }
+    input('position').value = clock(time)
+  }
+  $('fullscreen').onclick = () =>
+    void (
+      document.fullscreenElement
+        ? document.exitFullscreen()
+        : document.querySelector('.monitor')!.requestFullscreen()
+    ).catch(notify)
+  canvas.onpointerdown = moveOnCanvas
+  const grip = $('grip')
+  grip.onpointerdown = (e) => {
+    grip.setPointerCapture(e.pointerId)
+    grip.onpointermove = (ev) =>
+      document.body.style.setProperty(
+        '--height',
+        T.clamp(innerHeight - ev.clientY - 5, 215, innerHeight - 325) + 'px',
+      )
+    grip.onlostpointercapture = () => (grip.onpointermove = null)
+  }
+  new ResizeObserver(resize).observe($('stage'))
+  document.addEventListener('keydown', keyboard)
+  window.onbeforeunload = (e) => {
+    if (projects.dirty || exporting()) {
+      e.preventDefault()
+      void projects.flush().catch(notify)
+    }
+  }
+  window.setInterval(
+    () => api('ping').catch(() => notify('Sin conexión con Cleave. Volvé a abrir la aplicación.')),
+    20000,
+  )
+}
+controls()
+render()
+void projects.resume().catch(notify)

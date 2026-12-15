@@ -1,0 +1,206 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod media;
+mod model;
+mod render;
+mod studio;
+
+use anyhow::{anyhow, ensure, Context, Result};
+use std::{
+    env,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+use studio::Studio;
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+fn header(k: &str, v: &str) -> Header {
+    Header::from_bytes(k, v).unwrap()
+}
+fn field<'a>(req: &'a Request, key: &'static str) -> Option<&'a str> {
+    req.headers()
+        .iter()
+        .find(|h| h.field.equiv(key))
+        .map(|h| h.value.as_str())
+}
+fn bytes(status: u16, mime: &str, data: Vec<u8>) -> Response<Box<dyn Read + Send>> {
+    Response::from_data(data).with_status_code(status)
+        .with_header(header("Content-Type",mime))
+        .with_header(header("Content-Security-Policy","default-src 'self'; script-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"))
+        .with_header(header("X-Content-Type-Options","nosniff"))
+        .with_header(header("Referrer-Policy","no-referrer"))
+        .with_header(header("Cache-Control","no-store")).boxed()
+}
+type Reply = Response<Box<dyn Read + Send>>;
+fn stream(req: &Request, path: &Path) -> Result<Reply> {
+    let mut file = File::open(path).context("No se pudo abrir el original")?;
+    let len = file.metadata()?.len();
+    let range = field(req, "Range");
+    let Some((start, end)) = media::byte_range(range, len) else {
+        return Ok(Response::empty(416)
+            .with_header(header("Content-Range", &format!("bytes */{len}")))
+            .boxed());
+    };
+    let count = end - start + 1;
+    file.seek(SeekFrom::Start(start))?;
+    let mut headers = vec![
+        header("Content-Type", media::mime(path)),
+        header("Accept-Ranges", "bytes"),
+        header("Cache-Control", "private, max-age=600"),
+        header("X-Content-Type-Options", "nosniff"),
+        header("Cross-Origin-Resource-Policy", "same-origin"),
+    ];
+    let code = if range.is_some() {
+        headers.push(header(
+            "Content-Range",
+            &format!("bytes {start}-{end}/{len}"),
+        ));
+        206
+    } else {
+        200
+    };
+    Ok(Response::new(
+        StatusCode(code),
+        headers,
+        file.take(count),
+        Some(count as usize),
+        None,
+    )
+    .boxed())
+}
+fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
+    if req.method() == &Method::Post {
+        let op = path.strip_prefix("api/").context("Operación inválida")?;
+        ensure!(
+            field(req, "Content-Type") == Some("application/json"),
+            "Formato inválido"
+        );
+        let mut body = Vec::new();
+        req.as_reader()
+            .take(64 * 1024 * 1024)
+            .read_to_end(&mut body)?;
+        let val = studio.api(op, &body)?;
+        return Ok(bytes(200, "application/json", serde_json::to_vec(&val)?));
+    }
+    ensure!(
+        matches!(req.method(), Method::Get | Method::Head),
+        "Método inválido"
+    );
+    let (mime, data): (&str, &[u8]) = match path {
+        "" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../web/index.html"),
+        ),
+        "app.js" => ("application/javascript", include_bytes!("../dist/app.js")),
+        "style.css" => ("text/css", include_bytes!("../web/style.css")),
+        "cleave.ico" => ("image/x-icon", include_bytes!("../web/cleave.ico")),
+        "tracks.css" => ("text/css", include_bytes!("../web/tracks.css")),
+        _ => {
+            let (kind, id) = path.split_once('/').context("Recurso inválido")?;
+            let a = studio.asset(id)?;
+            let file = studio.cache.get(&studio.bin, &a, kind)?;
+            return stream(req, &file);
+        }
+    };
+    Ok(bytes(200, mime, data.to_vec()))
+}
+fn serve(server: Server, studio: Arc<Studio>, prefix: String, host: String) -> Result<()> {
+    let mut last = Instant::now();
+    let origin = format!("http://{host}");
+    loop {
+        let Some(req) = server.recv_timeout(Duration::from_secs(2))? else {
+            if last.elapsed() > Duration::from_secs(110) && !studio.busy() {
+                break;
+            }
+            continue;
+        };
+        let Some(route) = req
+            .url()
+            .strip_prefix(&prefix)
+            .filter(|_| field(&req, "Host") == Some(host.as_str()))
+            .filter(|_| field(&req, "Origin").is_none_or(|s| s == origin))
+        else {
+            let _ = req.respond(Response::empty(404));
+            continue;
+        };
+        last = Instant::now();
+        let path = route.to_string();
+        let studio = studio.clone();
+        thread::spawn(move || {
+            let mut req = req;
+            let reply = route_request(&mut req, &path, &studio);
+            let _ = req.respond(reply);
+        });
+    }
+    Ok(())
+}
+fn route_request(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Reply {
+    route(req, path, studio).unwrap_or_else(|e| {
+        let data = serde_json::json!({"error":format!("{e:#}")});
+        bytes(400, "application/json", data.to_string().into_bytes())
+    })
+}
+
+fn launch(url: &str, home: &Path) -> Result<()> {
+    let edge = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(env::var_os)
+        .map(|s| PathBuf::from(s).join("Microsoft/Edge/Application/msedge.exe"))
+        .find(|p| p.is_file())
+        .context("Cleave necesita Microsoft Edge para la ventana de edición.")?;
+    std::process::Command::new(edge)
+        .arg(format!("--app={url}"))
+        .arg(format!(
+            "--user-data-dir={}",
+            home.join("Ventana").display()
+        ))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-mode",
+            "--disable-sync",
+            "--disk-cache-size=67108864",
+            "--window-size=1500,940",
+        ])
+        .spawn()?;
+    Ok(())
+}
+fn run() -> Result<()> {
+    let dir = env::current_exe()?.parent().unwrap().to_path_buf();
+    let bin = [dir.join("bin"), dir.clone(), dir.join("../../bin")]
+        .into_iter()
+        .find(|d| d.join("ffmpeg.exe").is_file() && d.join("ffprobe.exe").is_file())
+        .context("Faltan bin/ffmpeg.exe y bin/ffprobe.exe")?;
+    let home =
+        PathBuf::from(env::var_os("LOCALAPPDATA").context("Falta LOCALAPPDATA")?).join("Cleave");
+    #[cfg(debug_assertions)]
+    let home = env::var_os("CLEAVE_TEST_HOME")
+        .map(PathBuf::from)
+        .unwrap_or(home);
+    fs::create_dir_all(&home)?;
+    let studio = Arc::new(Studio::new(bin, home.join("Proyectos"))?);
+    let server = Server::http("127.0.0.1:0").map_err(|e| anyhow!(e))?;
+    let host = server.server_addr().to_string();
+    let prefix = format!("/{}/", uuid::Uuid::new_v4().simple());
+    let url = format!("http://{host}{prefix}");
+    if env::args().any(|a| a == "--server") {
+        println!("{url}")
+    } else {
+        launch(&url, &home)?
+    }
+    serve(server, studio, prefix, host)
+}
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e:#}");
+        #[cfg(windows)]
+        rfd::MessageDialog::new()
+            .set_title("Cleave")
+            .set_description(format!("{e:#}"))
+            .set_level(rfd::MessageLevel::Error)
+            .show();
+    }
+}

@@ -1,0 +1,197 @@
+import { chromium } from 'playwright-core'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import assert from 'node:assert/strict'
+
+mkdirSync('.local', { recursive: true })
+const dir = mkdtempSync(resolve('.local', 'ui-'))
+const output = join(dir, 'salida.mp4')
+const source = process.env.CLEAVE_SAMPLE || join(dir, 'prueba.mp4')
+const run = (tool, args) =>
+  execFileSync(resolve('bin', tool + '.exe'), ['-v', 'error', ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+if (!existsSync(source)) {
+  assert(!process.env.CLEAVE_SAMPLE)
+  run('ffmpeg', [
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=1280x720:rate=30:duration=7',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=7',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    source,
+  ])
+}
+const original = statSync(source)
+const music = join(dir, 'audio.wav')
+const still = join(dir, 'imagen.png')
+run('ffmpeg', ['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1.2', music])
+run('ffmpeg', ['-f', 'lavfi', '-i', 'color=c=0x148B83:s=512x384', '-frames:v', '1', still])
+console.log('Test artifacts', dir)
+const child = spawn(resolve('target/debug/cleave.exe'), ['--server'], {
+  windowsHide: true,
+  env: {
+    ...process.env,
+    CLEAVE_TEST_HOME: dir,
+    CLEAVE_TEST_OUTPUT: output,
+    CLEAVE_FIXTURES: [source, music, still].join(';'),
+  },
+})
+child.stderr.pipe(process.stderr)
+let browser, page
+const errors = []
+try {
+  const url = (await once(child.stdout, 'data'))[0].toString().trim()
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/)
+  assert.equal((await fetch(new URL('/', url))).status, 404)
+  assert.equal(
+    (
+      await fetch(url + 'api/list', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://untrusted.test' },
+        body: 'null',
+      })
+    ).status,
+    404,
+  )
+  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(9000)
+  page.on('pageerror', (e) => {
+    errors.push(e.message)
+    console.error('pageerror', e.message)
+  })
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') console.error(msg.text())
+  })
+  page.on('response', async (r) => {
+    if (r.status() >= 400) console.error(r.url().split('/').slice(-2), (await r.text()).slice(0, 240))
+  })
+  const click = (s) => page.locator(s).first().click()
+  const shot = async (name) => page.screenshot({ path: join(dir, name + '.png') })
+  const change = async (s, v) => {
+    await page.fill(s, v)
+    await page.locator(s).press('Enter')
+  }
+  await page.goto(url)
+  await page.waitForSelector('.tr-scroll')
+  await shot('empty')
+  await click('#start')
+  await page.waitForSelector('.tr-video .tr-clip')
+  assert.equal(await page.locator('.asset').count(), 3)
+  await click('#play')
+  await page.waitForFunction(() => document.getElementById('position').value > '00:00:00.400')
+  await click('#play')
+  await shot('import')
+  await page.waitForFunction(() => {
+    const wave = document.querySelector('.tr-audio canvas')
+    return (
+      wave &&
+      wave
+        .getContext('2d')
+        .getImageData(0, 0, wave.width, wave.height)
+        .data.some((n) => n > 0)
+    )
+  })
+  await shot('waves')
+  await click('#cropEdit')
+  await click('[data-ratio="0.5625"]')
+  await shot('crop')
+  await click('#applyCrop')
+  assert.equal(await page.textContent('#ratio span'), '9:16')
+  await click('#undo')
+  await change('#dur', '3')
+  await change('#position', '1')
+  await click('[data-tool="split"]')
+  assert.equal(await page.locator('.tr-clip').count(), 4)
+  await click('#undo')
+  assert.equal(await page.locator('.tr-clip').count(), 2)
+  await click('#redo')
+  await click('#undo')
+  await click('#tabProject')
+  await click('[data-r="0.5625"]')
+  await click('#tabClip')
+  await click('#cover')
+  await change('#crop0', '3')
+  await page.selectOption('#filter', 'vivid')
+  await click('#home')
+  await page.locator('.asset .here').nth(1).click()
+  await click('[data-tool="text"]')
+  await page.fill('#caption', 'Cleave · prueba en vertical')
+  await page.locator('#caption').blur()
+  await change('#dur', '2.9')
+  await change('#position', '0.5')
+  await page.waitForTimeout(650)
+  await shot('portrait')
+  await click('#tabNotes')
+  await page.fill('#notes', 'Nota de prueba')
+  await page.locator('#notes').press('Control+s')
+  await page.waitForFunction(() => document.getElementById('saved').textContent === 'Guardado')
+  await page.reload()
+  await page.waitForSelector('.tr-text .tr-clip')
+  assert.equal(await page.inputValue('#notes'), 'Nota de prueba')
+  assert.equal(await page.locator('.tr-clip').count(), 4)
+  await click('#export')
+  await page.selectOption('#resolution', '720')
+  await page.waitForFunction(() => document.getElementById('estimate').textContent.includes('720 × 1280'))
+  await shot('export')
+  await click('#saveVideo')
+  await page.waitForSelector('#done', { timeout: 90000 })
+  console.log(await page.innerText('#dialog'))
+  assert(existsSync(output))
+  const probe = JSON.parse(run('ffprobe', ['-show_streams', '-show_format', '-of', 'json', output]))
+  assert.equal(probe.streams[0].width, 720)
+  assert.equal(probe.streams[0].height, 1280)
+  assert.equal(probe.streams[1].channels, 2)
+  assert.equal(probe.streams[1].codec_name, 'aac')
+  assert(Math.abs(Number(probe.format.duration) - 3) < 0.05)
+  console.log(
+    'MP4',
+    probe.streams[0].codec_name,
+    probe.streams[0].nb_frames,
+    'frames,',
+    probe.format.size,
+    'bytes',
+  )
+  await click('#done')
+  await page.locator('.asset .append').nth(2).click()
+  await page.waitForFunction(() => document.getElementById('duration').textContent === '00:00:08.000')
+  await page.setViewportSize({ width: 1100, height: 680 })
+  await page.waitForTimeout(300)
+  await shot('small')
+  await click('#projects')
+  await page.fill('#newName', 'Nuevo proyecto')
+  await click('#create button')
+  assert.equal(await page.locator('.asset').count(), 0)
+  await click('#projects')
+  await page.locator('.recents button').filter({ hasText: 'Nota de prueba' }).click()
+  await page.waitForSelector('#dialog', { state: 'hidden' })
+  assert.equal(await page.locator('.asset').count(), 3)
+  const list = readdirSync(join(dir, 'Proyectos'))
+  assert.equal(list.length, 2)
+  const stored = list.map((f) => JSON.parse(readFileSync(join(dir, 'Proyectos', f)))).find((p) => p.notes)
+  assert.equal(stored.clips.find((c) => !c.asset).text, 'Cleave · prueba en vertical')
+  assert.equal(stored.clips.find((c) => c.filter === 'vivid').crop[0], 0.03)
+  assert.equal(statSync(source).mtimeMs, original.mtimeMs)
+  assert.deepEqual(errors, [])
+  console.log('Editor OK')
+} catch (e) {
+  if (page) {
+    console.error((await page.locator('body').innerText()).slice(-1000))
+    await page.screenshot({ path: join(dir, 'error.png') })
+  }
+  throw e
+} finally {
+  await browser?.close()
+  child.kill()
+}

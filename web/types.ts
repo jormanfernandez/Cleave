@@ -1,16 +1,16 @@
-export type Kind = "video" | "audio" | "text"
+export type Kind = 'video' | 'audio' | 'text'
 export interface Asset {
   id: string
   name: string
   path: string
-  kind: "image" | "video" | "audio"
+  kind: 'image' | 'video' | 'audio'
   width: number
   height: number
   codec: string
   bitrate: number
   fps: number
   duration: number
-  audio: {codec:string, label:string, bitrate:number}[]
+  audio: { codec: string; label: string; bitrate: number }[]
   bytes: number
   hdr: boolean
 }
@@ -34,7 +34,7 @@ export interface Clip {
   x: number
   y: number
   zoom: number
-  fit: "contain" | "cover"
+  fit: 'contain' | 'cover'
   crop: number[]
   filter: string
   blur: number

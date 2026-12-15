@@ -1,0 +1,89 @@
+[CmdletBinding()]
+param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+function Assert-CleaveCommand([string]$Name) {
+    if ($LASTEXITCODE -ne 0) { throw "Falló $Name ($LASTEXITCODE)" }
+}
+function Get-CleaveTool([string]$Url, [string]$File, [string]$Sha256) {
+    if (!(Test-Path -LiteralPath $File)) {
+        curl.exe -fsSL --retry 2 -o $File $Url
+        Assert-CleaveCommand 'curl'
+    }
+    if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ne $Sha256) {
+        throw "El SHA-256 no coincide para $File"
+    }
+}
+function Install-CleaveMedia {
+    if ((Test-Path bin/ffmpeg.exe) -and (Test-Path bin/ffprobe.exe)) { return }
+    Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' '.local/ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+    tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe'
+    Assert-CleaveCommand 'FFmpeg'
+    tar.exe -xf .local/ffmpeg.zip -C bin --strip-components=1 '*/LICENSE' '*/README.txt'
+    Assert-CleaveCommand 'Documentación FFmpeg'
+}
+function Enable-CleaveRust {
+    $env:CARGO_HOME = "$root\.local\cargo"
+    $env:RUSTUP_HOME = "$root\.local\rustup"
+    $env:Path = "$env:CARGO_HOME\bin;$root\.local\llvm\bin;$env:Path"
+    if (!(Test-Path .local/cargo/bin/cargo.exe)) {
+        Get-CleaveTool 'https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-gnu/rustup-init.exe' '.local/rustup-init.exe' 'f6289656ce42e1099f3cbc6f10ef6321dfde54773faf599dd36fd3b1f07d9103'
+        & .local/rustup-init.exe -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-gnu --default-toolchain 1.100.1 --component rustfmt
+        Assert-CleaveCommand 'Rust'
+    }
+    if (!(Test-Path .local/llvm/bin/dlltool.exe)) {
+        Get-CleaveTool 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip' '.local/llvm.zip' '89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158'
+        New-Item -ItemType Directory -Path .local/llvm -Force | Out-Null
+        tar.exe -xf .local/llvm.zip -C .local/llvm --strip-components=1 '*/bin/dlltool.exe' '*/bin/llvm-dlltool.exe' '*/bin/libLLVM-23.dll' '*/bin/libc++.dll' '*/bin/libunwind.dll' '*/bin/libwinpthread-1.dll' '*/bin/libffi-8.dll'
+        Assert-CleaveCommand 'LLVM MinGW'
+    }
+    $sysroot = rustc --print sysroot
+    Assert-CleaveCommand 'rustc'
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "$sysroot\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained\x86_64-w64-mingw32-gcc.exe"
+}
+function New-CleaveShortcut {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut((Join-Path $desktop 'Cleave.lnk'))
+    if ($link.TargetPath -and $link.TargetPath -ne "$root\Cleave.exe") {
+        throw 'Ya existe un acceso directo a otra instalación de Cleave.'
+    }
+    $link.TargetPath = "$root\Cleave.exe"
+    $link.WorkingDirectory = $root
+    $link.IconLocation = "$root\web\cleave.ico,0"
+    $link.Description = 'Cleave · Editor de video local'
+    $link.Save()
+}
+
+$vars = 'Path','CARGO_HOME','RUSTUP_HOME','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER'
+$saved = @{}
+foreach ($key in $vars) { $saved[$key] = [Environment]::GetEnvironmentVariable($key) }
+Push-Location -LiteralPath $root
+try {
+    New-Item -ItemType Directory -Path '.local','bin' -Force | Out-Null
+    if ($LocalRust -or !(Get-Command cargo -ErrorAction SilentlyContinue)) { Enable-CleaveRust }
+    Install-CleaveMedia
+    pnpm install --frozen-lockfile --ignore-scripts
+    Assert-CleaveCommand 'pnpm install'
+    pnpm run ui
+    Assert-CleaveCommand 'TypeScript'
+    if ($Test) {
+        pnpm test
+        Assert-CleaveCommand 'Timeline tests'
+        cargo test --locked -- --include-ignored
+        Assert-CleaveCommand 'Cargo tests'
+        cargo build --locked
+        Assert-CleaveCommand 'Cargo debug'
+        node tests/editor.mjs
+        Assert-CleaveCommand 'Editor'
+    }
+    cargo build --release --locked
+    Assert-CleaveCommand 'Cargo release'
+    Copy-Item -LiteralPath target/release/cleave.exe -Destination Cleave.exe -Force
+    if ($Shortcut) { New-CleaveShortcut }
+    Write-Output "Listo en $root\Cleave.exe"
+} finally {
+    Pop-Location
+    foreach ($key in $vars) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+}

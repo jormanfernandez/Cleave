@@ -2,6 +2,7 @@
 /.local/
 /dist/
 /bin/
+/Cleave.exe
 /node_modules/
 *.log
 *.cleave

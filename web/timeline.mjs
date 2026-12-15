@@ -7,161 +7,325 @@
 
 export const uid = () => crypto.randomUUID().replaceAll('-', '')
 /** @param {number} n @param {number} low @param {number} high */
-export const clamp = (n,low,high) => Math.max(low,Math.min(n,high))
+export const clamp = (n, low, high) => Math.max(low, Math.min(n, high))
 /** @param {Clip} c */
-export const end = c => c.start + c.duration
+export const end = (c) => c.start + c.duration
 /** @param {Project} p */
-export const length = p => p.clips.reduce((v,c)=>Math.max(v,end(c)),0)
+export const length = (p) => p.clips.reduce((v, c) => Math.max(v, end(c)), 0)
 /** @param {Project} p */
-export const source = p => p.assets.find(a=>a.kind==='video') ?? p.assets.find(a=>a.kind==='image')
+export const source = (p) =>
+  p.assets.find((a) => a.kind === 'video') ?? p.assets.find((a) => a.kind === 'image')
 /** @param {Project} p */
-export const fps = p => source(p)?.fps || 30
+export const fps = (p) => source(p)?.fps || 30
 /** @param {Project} p @param {number} t */
-export const frame = (p,t) => Math.max(0,Math.round(t*fps(p))/fps(p))
+export const frame = (p, t) => Math.max(0, Math.round(t * fps(p)) / fps(p))
 /** @param {Project} p */
 export function aspect(p) {
   const a = source(p)
-  return p.ratio || (a && a.width && a.height ? a.width/a.height : 16/9)
+  return p.ratio || (a && a.width && a.height ? a.width / a.height : 16 / 9)
 }
 /** @param {Project} p @param {number} resolution @returns {[number,number]} */
-export function dimensions(p,resolution=0) {
-  const a = source(p), r = aspect(p)
-  const short = resolution || (a && Math.min(a.width,a.height)) || 1080
+export function dimensions(p, resolution = 0) {
+  const a = source(p),
+    r = aspect(p)
+  const short = resolution || (a && Math.min(a.width, a.height)) || 1080
   /** @param {number} x */
-  const even = x => 2*Math.round(x/2)
-  return r>=1 ? [even(short*r),even(short)] : [even(short),even(short/r)]
+  const even = (x) => 2 * Math.round(x / 2)
+  return r >= 1 ? [even(short * r), even(short)] : [even(short), even(short / r)]
 }
 /** @param {Kind} kind @param {string} name @returns {Track} */
-const channel = (kind,name) => ({id:uid(),kind,name,gain:1,muted:false,locked:false})
+const channel = (kind, name) => ({ id: uid(), kind, name, gain: 1, muted: false, locked: false })
 /** @param {string} name @returns {Project} */
 export function project(name) {
-  return {id:uid(),name,notes:'',ratio:0,master:1,assets:[],markers:[],clips:[],
-    tracks:[channel('text','Títulos'),channel('video','Video 1'),channel('audio','Audio 1')]}
+  return {
+    id: uid(),
+    name,
+    notes: '',
+    ratio: 0,
+    master: 1,
+    assets: [],
+    markers: [],
+    clips: [],
+    tracks: [channel('text', 'Títulos'), channel('video', 'Video 1'), channel('audio', 'Audio 1')],
+  }
 }
 /** @param {Project} p @param {Kind} kind */
-export function newTrack(p,kind) {
-  const n = p.tracks.filter(t=>t.kind===kind).length+1
-  const t = channel(kind,({video:'Video ',audio:'Audio ',text:'Texto '})[kind]+n)
-  const idx = kind==='audio' ? -1 : p.tracks.findIndex(a=>a.kind===kind || a.kind==='audio' || kind==='text')
-  p.tracks.splice(idx<0?p.tracks.length:idx,0,t)
+export function newTrack(p, kind) {
+  const names = new Set(p.tracks.filter((t) => t.kind === kind).map((t) => t.name))
+  const base = { video: 'Video ', audio: 'Audio ', text: 'Texto ' }[kind]
+  let n = names.size + 1
+  while (names.has(base + n)) n++
+  const t = channel(kind, base + n)
+  const idx =
+    kind === 'audio'
+      ? -1
+      : p.tracks.findIndex((a) => a.kind === kind || a.kind === 'audio' || kind === 'text')
+  p.tracks.splice(idx < 0 ? p.tracks.length : idx, 0, t)
   return t
 }
+/** @param {Project} p */
+export function clearEmptyTracks(p) {
+  const used = new Set(p.clips.map((c) => c.track))
+  const keep = p.tracks.filter((t) => t.locked || used.has(t.id))
+  const kinds = new Set(keep.map((t) => t.kind))
+  const before = p.tracks.length
+  p.tracks = p.tracks.filter((t) => {
+    if (t.locked || used.has(t.id)) return true
+    if (kinds.has(t.kind)) return false
+    kinds.add(t.kind)
+    return true
+  })
+  return before - p.tracks.length
+}
 /** @param {Project} p @param {Clip} c @returns {Track} */
-export function track(p,c) {
-  const t = p.tracks.find(t=>t.id===c.track)
-  if(!t) throw Error('Pista ausente')
+export function track(p, c) {
+  const t = p.tracks.find((t) => t.id === c.track)
+  if (!t) throw Error('Pista ausente')
   return t
 }
 /** @param {Project} p @param {Clip} c */
-export const linked = (p,c) => c.group ? p.clips.filter(v=>v.group===c.group) : [c]
+export const linked = (p, c) => (c.group ? p.clips.filter((v) => v.group === c.group) : [c])
 /** @param {Project} p @param {Clip[]} list */
-export function unlocked(p,list) {
-  if(list.some(c=>track(p,c).locked)) throw Error('Desbloqueá la pista antes de editarla')
+export function unlocked(p, list) {
+  if (list.some((c) => track(p, c).locked)) throw Error('Desbloqueá la pista antes de editarla')
 }
 /** @param {Project} p */
 export function validate(p) {
-  for(const t of p.tracks) {
+  const tracks = new Set(p.tracks.map((t) => t.id))
+  const assets = new Map(p.assets.map((a) => [a.id, a]))
+  if (p.clips.some((c) => !tracks.has(c.track))) throw Error('Pista ausente')
+  for (const t of p.tracks) {
     let cursor = 0
-    for(const c of p.clips.filter(c=>c.track===t.id).sort((a,b)=>a.start-b.start)) {
-      if(c.start<cursor-1e-5) throw Error('Ya hay un clip en ese lugar. Usá otra pista o movelo a un espacio libre.')
-      if(c.start<0 || c.offset<0 || c.duration<0.001 || !Number.isFinite(c.offset+end(c))) throw Error('Duración o posición inválida')
-      const a=p.assets.find(a=>a.id===c.asset)
-      if(a && a.kind!=='image' && c.offset+c.duration>a.duration+1e-5) throw Error('El corte supera la duración del archivo')
-      if(c.crop[0]+c.crop[2]>=0.98 || c.crop[1]+c.crop[3]>=0.98) throw Error('Dejá al menos un 2% de imagen visible por eje')
-      cursor=end(c)
+    for (const c of p.clips.filter((c) => c.track === t.id).sort((a, b) => a.start - b.start)) {
+      if (c.start < cursor - 1e-5)
+        throw Error('Ya hay un clip en ese lugar. Usá otra pista o movelo a un espacio libre.')
+      if (c.start < 0 || c.offset < 0 || c.duration < 0.001 || !Number.isFinite(c.offset + end(c)))
+        throw Error('Duración o posición inválida')
+      const a = assets.get(c.asset)
+      if (t.kind !== 'text' && !a) throw Error('Archivo ausente en el proyecto')
+      if (
+        (t.kind === 'video' && a?.kind === 'audio') ||
+        (t.kind === 'text' && a) ||
+        (t.kind === 'audio' && !a?.audio[c.stream])
+      )
+        throw Error('El clip no es compatible con esta pista')
+      if (a && a.kind !== 'image' && c.offset + c.duration > a.duration + 1e-5)
+        throw Error('El corte supera la duración del archivo')
+      if (
+        c.crop.length !== 4 ||
+        c.crop.some((n) => !Number.isFinite(n) || n < 0) ||
+        c.crop[0] + c.crop[2] > 0.980000001 ||
+        c.crop[1] + c.crop[3] > 0.980000001
+      )
+        throw Error('Dejá al menos un 2% de imagen visible por eje')
+      cursor = end(c)
     }
   }
 }
 /** @param {Project} p @param {Asset | null} a @param {number} start @param {string} [preferred] */
-export function insert(p,a,start,preferred='') {
-  const duration = a ? (a.kind==='image'?5:a.duration) : 4
-  const group = a?.kind==='video' && a.audio.length ? uid() : ''
+export function insert(p, a, start, preferred = '') {
+  const duration = a ? (a.kind === 'image' ? 5 : a.duration) : 4
+  const group = a?.kind === 'video' && a.audio.length ? uid() : ''
   /** @type {Clip[]} */
-  const added=[]
+  const added = []
   /** @param {Kind} kind @param {number} [stream] */
-  function add(kind,stream=0) {
-    const options=p.tracks.filter(t=>t.kind===kind&&!t.locked)
-    const target=options.find(t=>t.id===preferred)
-    const t=target ?? options.find(t=>!p.clips.some(c=>c.track===t.id&&end(c)>start+1e-5&&c.start<start+duration-1e-5)) ?? newTrack(p,kind)
-    if(kind==='audio' && !p.clips.some(c=>c.track===t.id) && a && a.audio.length>1)
-      t.name=a.audio[stream].label || 'Audio '+(stream+1)
+  function add(kind, stream = 0) {
+    const options = p.tracks.filter((t) => t.kind === kind && !t.locked)
+    const target = stream === 0 ? options.find((t) => t.id === preferred) : undefined
+    const t =
+      target ??
+      options.find(
+        (t) =>
+          !p.clips.some(
+            (c) => c.track === t.id && end(c) > start + 1e-5 && c.start < start + duration - 1e-5,
+          ),
+      ) ??
+      newTrack(p, kind)
+    if (kind === 'audio' && !p.clips.some((c) => c.track === t.id) && a && a.audio.length > 1)
+      t.name = a.audio[stream].label || 'Audio ' + (stream + 1)
     /** @type {Clip} */
-    const c={id:uid(),group,track:t.id,asset:a?.id||'',stream,start,offset:0,duration,
-      x:0.5,y:kind==='text'?0.78:0.5,zoom:1,fit:'contain',crop:[0,0,0,0],filter:'none',blur:0,gain:1,
-      text:kind==='text'?'Tu texto':'',size:6,color:'#ffffff',box:true}
+    const c = {
+      id: uid(),
+      group,
+      track: t.id,
+      asset: a?.id || '',
+      stream,
+      start,
+      offset: 0,
+      duration,
+      x: 0.5,
+      y: kind === 'text' ? 0.78 : 0.5,
+      zoom: 1,
+      fit: 'contain',
+      crop: [0, 0, 0, 0],
+      filter: 'none',
+      blur: 0,
+      gain: 1,
+      text: kind === 'text' ? 'Tu texto' : '',
+      size: 6,
+      color: '#ffffff',
+      box: true,
+    }
     added.push(c)
     p.clips.push(c)
   }
-  if(!a) add('text')
+  if (!a) add('text')
   else {
-    if(a.kind!=='audio') add('video')
-    a.audio.forEach((_,i)=>add('audio',i))
+    if (a.kind !== 'audio') add('video')
+    a.audio.forEach((_, i) => add('audio', i))
   }
-  if(!added.length) throw Error('El archivo no contiene pistas compatibles')
+  if (!added.length) throw Error('El archivo no contiene pistas compatibles')
   return added[0]
 }
 /** @param {Project} p @param {Clip} c @param {number} time @param {boolean} [single] */
-export function split(p,c,time,single=false) {
-  if(time<=c.start+0.001 || time>=end(c)-0.001) throw Error('Poné el cabezal dentro del clip seleccionado')
-  const list=single?[c]:linked(p,c)
-  unlocked(p,list)
-  if(single) c.group=''
-  const group=c.group?uid():''
-  let result=c
-  for(const v of list){
-    const delta=time-v.start
-    const right={...structuredClone(v),id:uid(),group,start:time,offset:v.offset+delta,duration:v.duration-delta}
-    v.duration=delta
+export function split(p, c, time, single = false) {
+  if (time <= c.start + 0.001 || time >= end(c) - 0.001)
+    throw Error('Poné el cabezal dentro del clip seleccionado')
+  const list = single ? [c] : linked(p, c)
+  unlocked(p, list)
+  if (single) c.group = ''
+  const group = c.group ? uid() : ''
+  let result = c
+  for (const v of list) {
+    const delta = time - v.start
+    const right = {
+      ...structuredClone(v),
+      id: uid(),
+      group,
+      start: time,
+      offset: v.offset + delta,
+      duration: v.duration - delta,
+    }
+    v.duration = delta
     p.clips.push(right)
-    if(v===c) result=right
+    if (v === c) result = right
   }
   return result
 }
 /** @param {Project} p @param {Clip} c @param {boolean} closeGap */
-export function join(p,c,closeGap) {
-  const list=linked(p,c)
-  const pairs=list.map(v=>{
-    const right=p.clips.filter(o=>o.track===v.track&&o.start>v.start).sort((a,b)=>a.start-b.start)[0]
-    if(!right || right.asset!==v.asset || right.stream!==v.stream ||
-      Math.abs(v.offset+v.duration-right.offset)>1e-5)
+export function join(p, c, closeGap) {
+  const list = linked(p, c)
+  const pairs = list.map((v) => {
+    const right = p.clips
+      .filter((o) => o.track === v.track && o.start > v.start)
+      .sort((a, b) => a.start - b.start)[0]
+    if (
+      !right ||
+      right.asset !== v.asset ||
+      right.stream !== v.stream ||
+      Math.abs(v.offset + v.duration - right.offset) > 1e-5
+    )
       throw Error('Seleccioná la mitad izquierda de un corte continuo del mismo original')
-    if(!closeGap && Math.abs(end(v)-right.start)>1e-5) throw Error('Hay un hueco entre clips')
-    const {id,group,start,offset,duration,...style}=v
-    const {id:i,group:g,start:s,offset:o,duration:d,...other}=right
-    if(JSON.stringify(style)!==JSON.stringify(other)) throw Error('Los dos clips tienen ajustes diferentes')
-    return {v,right}
+    if (!closeGap && Math.abs(end(v) - right.start) > 1e-5) throw Error('Hay un hueco entre clips')
+    const { id, group, start, offset, duration, ...style } = v
+    const { id: i, group: g, start: s, offset: o, duration: d, ...other } = right
+    if (JSON.stringify(style) !== JSON.stringify(other))
+      throw Error('Los dos clips tienen ajustes diferentes')
+    return { v, right }
   })
-  unlocked(p,pairs.map(pair=>pair.right).concat(list))
-  if(pairs.some(({right})=>right.group!==pairs[0].right.group || linked(p,right).length!==list.length))
+  unlocked(p, pairs.map((pair) => pair.right).concat(list))
+  if (
+    pairs.some(({ right }) => right.group !== pairs[0].right.group || linked(p, right).length !== list.length)
+  )
     throw Error('Desvinculá los clips para unirlos de a uno')
-  for(const {v,right} of pairs) {
-    v.duration+=right.duration
-    p.clips.splice(p.clips.indexOf(right),1)
+  for (const { v, right } of pairs) {
+    v.duration += right.duration
+    p.clips.splice(p.clips.indexOf(right), 1)
   }
 }
-/** @param {Project} p @param {Clip} c @param {number} delta @param {'move'|'in'|'out'} mode */
-export function changeTime(p,c,delta,mode) {
-  const list=linked(p,c)
-  unlocked(p,list)
-  for(const v of list) {
-    const asset=p.assets.find(a=>a.id===v.asset)
-    if(mode!=='out') v.start=Math.max(0,v.start+delta)
-    if(mode==='in') {
-      if(asset && asset.kind!=='image' && v.offset+delta<-1e-6) throw Error('Llegaste al inicio del original')
-      v.offset=Math.max(0,v.offset+delta)
-      v.duration-=delta
+/** @param {Project} p @param {Clip} c @param {number} delta @param {'move'|'in'|'out'|'source'} mode */
+export function changeTime(p, c, delta, mode) {
+  const list = linked(p, c)
+  unlocked(p, list)
+  const shift = mode === 'move' || mode === 'in'
+  if (shift) delta = Math.max(delta, -Math.min(...list.map((v) => v.start)))
+  for (const v of list) {
+    const asset = p.assets.find((a) => a.id === v.asset)
+    if (shift) v.start = Math.max(0, v.start + delta)
+    if (mode === 'in' || mode === 'source') {
+      if (asset && asset.kind !== 'image' && v.offset + delta < -1e-6)
+        throw Error('Llegaste al inicio del original')
+      v.offset = Math.max(0, v.offset + delta)
+      v.duration -= delta
     }
-    if(mode==='out') v.duration+=delta
+    if (mode === 'out') v.duration += delta
   }
+}
+/** @typedef {'move'|'in'|'out'} EditMode */
+/**
+ * Compute boundaries once at pointer-down. Preview changes never touch project history.
+ * @param {Project} p @param {Clip} c @param {EditMode} mode @param {number} [playhead]
+ */
+export function prepareDrag(p, c, mode, playhead) {
+  const group = linked(p, c)
+  unlocked(p, group)
+  const ignored = new Set(group)
+  const other = p.clips.filter((v) => !ignored.has(v))
+  const points = [0, ...p.markers, ...other.flatMap((v) => [v.start, end(v)])]
+  if (playhead != null) points.push(playhead)
+  const channels = new Map(p.tracks.map((t) => [t.id, t]))
+  const origin = mode === 'out' ? end(c) : c.start
+  const step = 1 / fps(p)
+  let min = -Infinity,
+    max = Infinity
+  for (const v of group) {
+    const asset = p.assets.find((a) => a.id === v.asset)
+    const limited = asset && asset.kind !== 'image'
+    if (mode !== 'out') min = Math.max(min, -v.start)
+    if (mode === 'in') {
+      if (limited) min = Math.max(min, -v.offset)
+      max = Math.min(max, v.duration - Math.min(v.duration, step))
+    }
+    if (mode === 'out') {
+      min = Math.max(min, Math.min(v.duration, step) - v.duration)
+      if (limited) max = Math.min(max, Math.max(0, asset.duration - v.offset - v.duration))
+    }
+    if (mode !== 'move')
+      for (const o of other) {
+        if (o.track !== v.track) continue
+        if (mode === 'in' && o.start < v.start) min = Math.max(min, end(o) - v.start)
+        if (mode === 'out' && o.start > v.start) max = Math.min(max, o.start - end(v))
+      }
+  }
+  /** @param {number} position @param {number} radius @param {string} [to] */
+  function preview(position, radius, to = c.track) {
+    const target = mode === 'move' ? to : c.track
+    const lane = channels.get(target)
+    let error = ''
+    if (!lane || lane.kind !== channels.get(c.track)?.kind) error = 'Elegí una pista del mismo tipo'
+    else if (lane.locked) error = 'Desbloqueá la pista de destino'
+    else if (group.some((v) => v !== c && v.track === target))
+      error = 'Las pistas vinculadas necesitan canales distintos'
+    let delta = frame(p, position) - origin
+    if (radius > 0) {
+      const offsets = mode === 'move' ? [0, c.duration] : [0]
+      for (const point of points)
+        for (const offset of offsets) {
+          const d = point - offset - origin
+          const distance = Math.abs(point - offset - position)
+          if (d >= min - 1e-6 && d <= max + 1e-6 && distance < radius) {
+            delta = d
+            radius = distance
+          }
+        }
+    }
+    delta = clamp(delta, min, max)
+    if (!error && mode === 'move') {
+      const collision = group.some((v) =>
+        other.some(
+          (o) =>
+            o.track === (v === c ? target : v.track) &&
+            end(o) > v.start + delta + 1e-5 &&
+            o.start < end(v) + delta - 1e-5,
+        ),
+      )
+      if (collision) error = 'Ya hay un clip en ese lugar. Elegí un espacio libre.'
+    }
+    return { delta, target, error }
+  }
+  return preview
 }
 /** @param {Project} p @param {Clip} c @param {number} pos @param {number} radius */
-export function snap(p,c,pos,radius) {
-  const ignore=new Set(linked(p,c))
-  const points=[0,...p.markers,...p.clips.filter(v=>!ignore.has(v)).flatMap(v=>[v.start,end(v)])]
-  let best=frame(p,pos)
-  for(const point of points) for(const target of [point,point-c.duration]) {
-    const distance=Math.abs(target-pos)
-    if(target>=0 && distance<radius) {best=target;radius=distance}
-  }
-  return best
+export function snap(p, c, pos, radius) {
+  return c.start + prepareDrag(p, c, 'move')(pos, radius).delta
 }

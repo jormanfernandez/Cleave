@@ -1,0 +1,30 @@
+# Cleave · Decisiones del 15 de diciembre de 2026
+
+## Preferencias confirmadas
+
+- La aplicación abre en una ventana propia con acceso directo, sin instalar Electron.
+- El perfil inicial de exportación es equilibrado. La referencia de tamaño por minuto y de códec es el primer video importado.
+- La salida MP4 incluye una mezcla estéreo lista para compartir. La edición conserva los streams independientes.
+
+## Implementación
+
+- `src/main.rs` inicia el servidor de la aplicación únicamente en `127.0.0.1` con puerto efímero y ruta aleatoria por sesión. Valida host y origen. Los datos mutables se envían por POST en JSON. La interfaz se ejecuta en Edge en modo aplicación, con perfil de usuario separado. El servidor sale tras unos 110 segundos de inactividad sin exportación.
+- `src/studio.rs` gestiona diálogos de Windows, archivos autorizados por ID, guardado en temporal con reemplazo atómico, avance y cancelación. Los archivos de proyecto quedan fuera del repositorio. Cada exportación requiere un nombre nuevo.
+- `src/media.rs` consulta FFprobe, responde a solicitudes HTTP Range, genera miniaturas, vistas compatibles y picos de audio de 10 ms a demanda. Los bloques de un minuto se piden de a uno, con una caché acotada en el cliente.
+- `web/timeline.mjs` contiene la edición de clips y grupos. `web/tracks.ts` gestiona la interacción y `web/waves.ts` dibuja el área visible. Los tiempos son segundos, los cortes interactivos usan la grilla de fotogramas y las coordenadas se normalizan entre 0 y 1.
+- `web/preview.ts` usa Canvas y Web Audio. Reutiliza el decodificador cuando el audio y el video comparten tiempos. `web/crop.ts` opera sobre el fotograma de origen. Los títulos se rasterizan de nuevo al tamaño de salida, con la misma rutina del monitor.
+- `src/render` define dimensiones, bitrate, composición, mezcla y ejecución de FFmpeg. D3D11VA acelera la decodificación principal cuando corresponde. AMF codifica en Radeon. Los filtros y la mezcla también usan CPU. Un montaje complejo se procesa en lotes para acotar decodificadores simultáneos. Se usa audio ALAC intermedio y se comprime a AAC una sola vez al final.
+- `scripts/Build.ps1` separa las herramientas de desarrollo del programa terminado. Node, pnpm, Rust, LLVM y los artefactos de pruebas se pueden regenerar y no son dependencias de ejecución.
+
+## Comprobaciones locales
+
+En Windows 11 con Radeon RX 9070 XT se inspeccionaron cinco MP4 de Adrenalin, todos AV1 3840 × 2160 con cadencia nominal de 60 fps, BT.709 y audio AAC a 48 kHz. Uno tenía cuatro canales en un único stream. Los videos y las rutas privadas se excluyen del repositorio.
+
+- El recorrido en Edge abrió un clip, reprodujo, recortó, dividió, deshizo y rehízo cambios. Agregó un título, un segundo audio y un filtro, guardó notas, reabrió el proyecto y exportó por AMD. FFprobe confirmó 720 × 1280, 180 cuadros a 60 fps, tres segundos y AAC estéreo. Se verificó además la extensión del montaje con una imagen fija.
+- Se probó acceso alrededor del minuto 60 en una grabación de 17,5 GB y una exportación breve desde una posición avanzada. No se renderizó la hora completa.
+- El flujo de video de una toma completa sin edición visual conservó su SHA-256. En otra comprobación se verificó la alineación de una pista con inicio a 200 ms.
+- La batería local incluye 16 pruebas de edición y 11 de Rust. Tres pruebas de Rust requieren los ejecutables multimedia. Se habilitan con `cargo test --locked -- --include-ignored`.
+
+## Límites y próximos controles
+
+La vista previa de color y desenfoque usa filtros del navegador. El resultado de FFmpeg puede variar ligeramente. La salida HDR no está implementada. Un proyecto conserva rutas absolutas y no empaqueta sus medios. Si se cambia la ubicación de una fuente hace falta restaurarla. Antes de ampliar el soporte de formatos conviene repetir las pruebas con metraje HDR, orientación por metadatos y sesiones largas con muchos clips superpuestos.

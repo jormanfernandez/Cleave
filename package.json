@@ -6,12 +6,17 @@
   "scripts": {
     "test": "node --test tests/timeline.test.mjs",
     "check": "tsc --noEmit",
-    "ui": "npm run check && esbuild web/app.ts --bundle --target=es2022 --outfile=dist/app.js",
-    "build": "npm run ui && cargo build --release",
-    "start": "npm run ui && cargo run"
+    "ui": "tsc --noEmit && esbuild web/app.ts --bundle --minify --target=es2022 --outfile=dist/app.js",
+    "test:editor": "pnpm run ui && cargo build --locked && node tests/editor.mjs",
+    "build": "pnpm run ui && cargo build --release",
+    "start": "pnpm run ui && cargo run"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
+    "playwright-core": "1.66.0",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "lucide": "0.468.0"
   }
 }

@@ -1,0 +1,236 @@
+use super::*;
+use serde_json::json;
+use std::process::Command;
+
+fn sample() -> Export {
+    serde_json::from_value(json!({
+        "project": {
+            "id":"p", "name":"Test", "notes":"", "ratio":0, "master":1, "markers":[],
+            "assets":[{"id":"a","name":"Sample","path":"","kind":"video","width":3840,
+                "height":2160,"fps":60,"duration":15,"codec":"av1","bitrate":30_000_000,
+                "bytes":0,"hdr":false,"audio":[{"codec":"aac","label":"Game","bitrate":192000}]}],
+            "tracks":[{"id":"v","kind":"video","name":"V","gain":1,"muted":false,"locked":false}],
+            "clips":[{"id":"x","track":"v","asset":"a","group":"","stream":0,
+                "start":0,"offset":0,"duration":8,"x":0.5,"y":0.5,"zoom":1,"fit":"contain",
+                "crop":[0,0,0,0],"filter":"none","blur":0,"gain":1,
+                "text":"","color":"#ffffff","size":6,"box":false}],
+        },
+        "titles":{},
+        "preset":{"resolution":0,"codec":"auto","encoder":"auto","mode":"balanced"}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn balanced_uses_source_bitrate_and_mixed_audio() {
+    let mut req = sample();
+    let plan = estimate(&req.project, &req.preset).unwrap();
+    assert_eq!(plan["bytes"], 30_192_000);
+    assert_eq!(plan["codec"], "av1");
+    assert_eq!(plan["fps"], 60.);
+    req.preset.mode = "small".into();
+    assert_eq!(
+        estimate(&req.project, &req.preset).unwrap()["bitrate"],
+        18_000_000
+    );
+}
+
+#[test]
+fn only_intact_balanced_video_bypasses_encoding() {
+    let mut req = sample();
+    req.project.assets[0].path = "source.mp4".into();
+    req.project.clips[0].duration = 15.;
+    let plan = Plan::new(&req.project, &req.preset).unwrap();
+    assert!(plan.can_copy(&req));
+    req.project.clips[0].duration = 14.99;
+    assert!(!plan.can_copy(&req));
+    req.project.clips[0].duration = 15.;
+    req.project.clips[0].blur = 1.;
+    assert!(!plan.can_copy(&req));
+    req.project.clips[0].blur = 0.;
+    req.preset.mode = "small".into();
+    assert!(!plan.can_copy(&req));
+}
+
+#[test]
+fn portrait_zoom_crops_before_scaling() {
+    let mut req = sample();
+    req.project.ratio = 9. / 16.;
+    req.preset.resolution = 1080;
+    let plan = Plan::new(&req.project, &req.preset).unwrap();
+    assert_eq!((plan.width, plan.height), (1080, 1920));
+    let clip = &mut req.project.clips[0];
+    clip.fit = "cover".into();
+    clip.zoom = 10.;
+    let layer = visual::layer(&plan, clip, &req.project.assets[0]).unwrap();
+    assert!(layer.width <= 1120 && layer.height <= 1960);
+    assert!(layer.filters.starts_with("crop="));
+    clip.filter = "none;unexpected".into();
+    assert!(visual::layer(&plan, clip, &req.project.assets[0]).is_err());
+}
+
+#[test]
+fn rejects_invalid_sizes_gains_and_encoder_arguments() {
+    let mut req = sample();
+    req.preset.encoder = "other".into();
+    assert!(estimate(&req.project, &req.preset).is_err());
+    req.preset.encoder = "auto".into();
+    req.project.ratio = 1e10;
+    assert!(estimate(&req.project, &req.preset).is_err());
+    req.project.ratio = 0.;
+    req.project.clips[0].gain = -1.;
+    assert!(estimate(&req.project, &req.preset).is_err());
+}
+
+#[test]
+fn cancellation_and_existing_destinations_do_not_write_anything() {
+    let req = sample();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.mp4");
+    let stop = AtomicBool::new(true);
+    let export = || render(Path::new("unused"), &req, &path, &stop, |_| {});
+    assert!(export().unwrap_err().to_string().contains("cancelada"));
+    assert!(!path.exists());
+    fs::write(&path, b"original").unwrap();
+    stop.store(false, Ordering::Relaxed);
+    assert!(export().unwrap_err().to_string().contains("existe"));
+    assert_eq!(fs::read(path).unwrap(), b"original");
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe"]
+fn cancelling_during_encoding_removes_partial_output() -> Result<()> {
+    let mut req = sample();
+    req.project.tracks[0].muted = true;
+    req.project.clips[0].duration = 180.;
+    req.preset.codec = "h264".into();
+    req.preset.encoder = "cpu".into();
+    req.preset.resolution = 720;
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("cancel.mp4");
+    let stop = AtomicBool::new(false);
+    let result = render(Path::new("bin/ffmpeg.exe"), &req, &out, &stop, |_| {
+        stop.store(true, Ordering::Relaxed)
+    });
+    assert!(result.unwrap_err().to_string().contains("cancelada"));
+    assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+    Ok(())
+}
+
+fn video_digest(media: &Path) -> Result<Vec<u8>> {
+    let digest = Command::new("bin/ffmpeg.exe")
+        .args(["-v", "error", "-i"])
+        .arg(media)
+        .args([
+            "-map", "0:v:0", "-c:v", "copy", "-f", "hash", "-hash", "sha256", "-",
+        ])
+        .output()?;
+    assert!(digest.status.success() && digest.stdout.starts_with(b"SHA256="));
+    Ok(digest.stdout)
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe"]
+fn intact_video_packets_are_preserved_when_audio_is_muted() -> Result<()> {
+    let ffmpeg = Path::new("bin/ffmpeg.exe");
+    let dir = tempfile::tempdir()?;
+    let media = dir.path().join("source.mp4");
+    let output = dir.path().join("out.mp4");
+    let status = Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:d=1:r=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&media)
+        .status()?;
+    assert!(status.success());
+    let mut req = sample();
+    let asset = &mut req.project.assets[0];
+    asset.path = media.to_string_lossy().into_owned();
+    asset.codec = "h264".into();
+    asset.width = 320;
+    asset.height = 180;
+    asset.fps = 30.;
+    asset.duration = 1.;
+    req.project.clips[0].duration = 1.;
+    render(ffmpeg, &req, &output, &AtomicBool::new(false), |_| {})?;
+    assert_eq!(video_digest(&media)?, video_digest(&output)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn multisegment_mp4_keeps_exact_frames_and_one_stereo_mix() -> Result<()> {
+    let ffmpeg = Path::new("bin/ffmpeg.exe");
+    let dir = tempfile::tempdir()?;
+    let media = dir.path().join("prueba á.mp4");
+    let output = dir.path().join("out.mp4");
+    let status = Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=320x180:d=2:r=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&media)
+        .status()?;
+    assert!(status.success());
+    let mut req = sample();
+    req.preset.codec = "h264".into();
+    req.preset.encoder = "cpu".into();
+    let p = &mut req.project;
+    let asset = &mut p.assets[0];
+    asset.width = 320;
+    asset.height = 180;
+    asset.path = media.to_string_lossy().into_owned();
+    asset.fps = 30.;
+    let mut audio = p.tracks[0].clone();
+    audio.id = "a".into();
+    audio.kind = "audio".into();
+    p.tracks.push(audio);
+    let mut clip = p.clips.pop().unwrap();
+    clip.duration = 0.2;
+    for i in 0..10 {
+        clip.start = i as f64 * 0.2;
+        for track in ["v", "a"] {
+            clip.id = format!("{track}{i}");
+            clip.track = track.into();
+            p.clips.push(clip.clone());
+        }
+    }
+    render(ffmpeg, &req, &output, &AtomicBool::new(false), |_| {})?;
+    let probe = Command::new("bin/ffprobe.exe")
+        .args(["-v", "error", "-show_streams", "-of", "json"])
+        .arg(output)
+        .output()?;
+    let result: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+    let streams = result["streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 2);
+    assert_eq!(streams[0]["nb_frames"], "60");
+    assert_eq!(streams[1]["codec_name"], "aac");
+    assert_eq!(streams[1]["channels"], 2);
+    assert_eq!(streams[1]["sample_rate"], "48000");
+    Ok(())
+}
