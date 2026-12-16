@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Clip, Project } from './types'
 import { $, notify } from './common'
 import { clamp, dimensions, end, fps, length, track } from './timeline.mjs'
@@ -89,7 +90,7 @@ export class Handles {
   setMode(mode: Mode) {
     const c = this.host.clip()
     if (!c || !this.active(c) || (!c.asset && mode === 'crop'))
-      return notify('Ubicá el cabezal en un clip visible y desbloqueado.')
+      return notify(tr('visibleClip'))
     this.host.preview.pause()
     this.mode = mode
     this.update()
@@ -202,8 +203,8 @@ export class Handles {
     this.host.preview.pause()
     const el = (this.editor = document.createElement('textarea'))
     el.id = 'inlineTitle'
-    el.setAttribute('aria-label', 'Editar texto sobre el video')
-    el.title = 'Enter para aplicar · Mayús + Enter para otra línea · Esc para cancelar'
+    el.setAttribute('aria-label', tr('editInline'))
+    el.title = tr('editInlineHint')
     el.value = c.text
     el.wrap = 'off'
     this.stage.append(el)

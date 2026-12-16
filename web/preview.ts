@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Asset, Clip, Project, Track } from './types'
 import { clamp, end, fps, length } from './timeline.mjs'
 import { pictureRect, titleLayout } from './geometry'
@@ -73,7 +74,7 @@ export async function titlePng(clip: Clip, width: number, height: number) {
   drawTitle(ctx, clip, view)
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   canvas.width = canvas.height = 0
-  if (!blob) throw Error('No se pudo preparar el título para la exportación')
+  if (!blob) throw Error(tr('titleError'))
   const png = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1])
@@ -392,7 +393,7 @@ export class Preview {
   private interrupted = (error: Error) => {
     if (!this.running) return
     this.pause()
-    this.host.notify('No se pudo iniciar la reproducción. ' + error.message)
+    this.host.notify(tr('playError') + error.message)
   }
 
   private freeze() {
@@ -555,12 +556,12 @@ export class Preview {
       const url = proxy ? this.proxy(asset) : this.host.url(asset, stream)
       player = new Player(kind, url, this.redraw, (message) => {
         if (kind === 'video' && !proxy) {
-          this.host.notify('Preparando una vista compatible de ' + asset.name + '…')
+          this.host.notify(tr('preparingPreview') + asset.name + '…')
           this.incompatible.add(asset.id)
         } else if (kind === 'audio' && stream === undefined) {
           this.extracted.add(asset.id)
         } else {
-          this.host.notify(message || 'No se pudo previsualizar ' + asset.name)
+          this.host.notify(message || tr('previewError') + asset.name)
         }
         this.boundary = -1
       })

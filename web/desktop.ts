@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 interface WebView {
   addEventListener(type: 'message', handler: (e: MessageEvent) => void): void
   removeEventListener(type: 'message', handler: (e: MessageEvent) => void): void
@@ -16,7 +17,7 @@ export function stageDrop(view: WebView, files: File[]): Promise<string> {
       clearTimeout(timer)
       view.removeEventListener('message', receive)
       if (ok) resolve(token)
-      else reject(Error('No se pudieron leer los archivos locales. Probá con Importar archivos.'))
+      else reject(Error(tr('readFailed')))
     }
     const receive = (e: MessageEvent) => {
       if (e.data === message + ':ok') finish(true)

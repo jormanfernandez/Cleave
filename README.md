@@ -4,20 +4,22 @@
 >
 > Este es un slop video editing tool que Codex me ayudó a implementar, ya que estaba podrido de usar herramientas de video que querían que pagaras por cada cosa, y las gratis eran aún peores. Así que mandé este, que se ajusta justo a lo que necesito. Lo que no necesito está como opcional, experimental o directamente no implementado... Si te sirve, usalo sin drama. Si no te sirve, tampoco es que quiero reemplazar a Adobe Premiere.
 
-Cleave es un editor sencillo de videos para Windows. Podés recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
+Cleave es un editor sencillo de videos para Windows. Puedes recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
 
 ![Cleave con un montaje de Helldivers 2 y pistas de títulos, video y audio](docs/images/editor.png)
 
 ## Uso
 
-Abrí `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin título**, con el lienzo en blanco. Podés editar y exportar sin crear un proyecto.
+Abre `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin título**, con el lienzo en blanco. Puedes editar y exportar sin crear un proyecto.
 
-1. Soltá archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
-2. Arrastrá un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Soltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
-3. Arrastrá los bordes de un clip para ajustar su duración o hacé clic derecho para dividirlo o aplicar filtros.
-4. En **Exportar**, elegí la resolución y revisá el peso estimado del MP4. La codificación automática busca una GPU compatible con el códec elegido y puede recurrir a la CPU.
+**Idioma** · Usa el globo **ES / EN** junto a los atajos de teclado para cambiar entre español latino e inglés. Cleave recuerda tu elección en esta PC.
 
-Con clic derecho en **Medios** podés localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
+1. Suelta archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
+2. Arrastra un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Suéltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
+3. Arrastra los bordes de un clip para ajustar su duración o haz clic derecho para dividirlo o aplicar filtros.
+4. En **Exportar**, elige la resolución y revisa el tamaño estimado del MP4. La codificación automática busca una GPU compatible con el códec elegido y puede recurrir a la CPU.
+
+Con clic derecho en **Medios** puedes localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
 
 | Recorte vertical | Títulos en la vista previa | Exportación |
 | :---: | :---: | :---: |
@@ -25,9 +27,9 @@ Con clic derecho en **Medios** podés localizar el primer clip que usa un archiv
 
 ## Proyectos
 
-**El guardado es manual.** Usá **Ctrl + S** para guardar el montaje y las notas. La primera vez, elegí un nombre. **Ctrl + W** cierra el proyecto y vuelve al lienzo en blanco. Si hay cambios pendientes, podés guardarlos, descartarlos o cancelar el cierre.
+**El guardado es manual.** Usa **Ctrl + S** para guardar el montaje y las notas. La primera vez, elige un nombre. **Ctrl + W** cierra el proyecto y vuelve al lienzo en blanco. Si hay cambios pendientes, puedes guardarlos, descartarlos o cancelar el cierre.
 
-Desde **Proyectos** podés retomar un montaje, eliminarlo con la papelera o elegir **Eliminar todos**. Cleave pide confirmación y conserva los archivos originales y las exportaciones. [Guía de uso y pruebas](docs/GUIA.md).
+Desde **Proyectos** puedes retomar un montaje, eliminarlo con la papelera o elegir **Eliminar todos**. Cleave pide confirmación y conserva los archivos originales y las exportaciones. [Guía de uso y pruebas](docs/GUIA.md).
 
 ## Compatibilidad
 
@@ -55,17 +57,17 @@ Desde **Proyectos** podés retomar un montaje, eliminarlo con la papelera o eleg
 
 ## Compilar
 
-Cerrá Cleave antes de compilar. Si descargaste el repositorio como ZIP, descomprimilo primero.
+Cierra Cleave antes de compilar. Si descargaste el repositorio como ZIP, descomprímelo primero.
 
-**Con doble clic** · Abrí [`Compilar.cmd`](Compilar.cmd) en Windows x64 con conexión a Internet. Descarga y verifica las herramientas, genera `Cleave.exe` y limpia los temporales. No necesitás instalar Node.js, pnpm ni Rust. Conservá la carpeta `bin` junto al ejecutable.
+**Con doble clic** · Abre [`Compilar.cmd`](Compilar.cmd) en Windows x64 con conexión a Internet. Elige **1** para español latino (predeterminado) o **2** para inglés. El script descarga y verifica las herramientas sin que tengas que instalar Node.js, pnpm ni Rust. Luego genera `Cleave.exe` y limpia los temporales. Conserva la carpeta `bin` junto al ejecutable.
 
-**Manual** · Necesitás Windows x64, Node.js 24 y pnpm 11. Ejecutá este comando en PowerShell desde la raíz del repositorio.
+**Manual** · Necesitas Windows x64, Node.js 24 y pnpm 11. Ejecuta este comando en PowerShell desde la raíz del repositorio.
 
 ```powershell
-.\scripts\Build.ps1 -LocalRust -Test -Shortcut
+.\scripts\Build.ps1 -LocalRust -Test -Shortcut -Language es
 ```
 
-El script prepara Rust y FFmpeg, ejecuta las pruebas, genera `Cleave.exe` y crea el acceso directo en el escritorio.
+Usa `-Language en` para iniciar en inglés. La preferencia guardada en el editor tiene prioridad. El script prepara Rust y FFmpeg, ejecuta las pruebas, genera `Cleave.exe` y crea el acceso directo en el escritorio.
 
 ## Créditos
 
@@ -76,4 +78,4 @@ El script prepara Rust y FFmpeg, ejecuta las pruebas, genera `Cleave.exe` y crea
 
 ## Licencia
 
-Podés usar el código de Cleave gratis, modificarlo como quieras y distribuir tus versiones. La [licencia MIT](LICENSE) pide que conserves el aviso de autoría y la licencia. Los componentes de terceros mantienen sus propias licencias.
+Puedes usar el código de Cleave gratis, modificarlo como quieras y distribuir tus versiones. La [licencia MIT](LICENSE) pide que conserves el aviso de autoría y la licencia. Los componentes de terceros mantienen sus propias licencias.

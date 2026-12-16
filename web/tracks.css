@@ -513,7 +513,7 @@
   visibility: hidden;
 }
 .tracks .tr-expand:hover .tr-caption small::after {
-  content: ' · Ampliá para ver la forma de onda';
+  content: var(--wave-hint);
   white-space: nowrap;
 }
 .tracks .tr-small .tr-caption {

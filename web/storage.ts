@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import { $, api, bytes, dialog, html, icon, modal } from './common'
 
 interface Usage {
@@ -16,29 +17,29 @@ function panel(usage: Usage, message: string) {
   const { cache, limit, errors, profile, projects, media } = usage
   const percent = Math.min(100, (100 * cache) / limit)
   return `<div class="summary">
-    <div class="line"><b>Vistas previas</b><strong>${bytes(cache)} / ${limit / 2 ** 30} GiB</strong></div>
+    <div class="line"><b>${tr('previews')}</b><strong>${bytes(cache)} / ${limit / 2 ** 30} GiB</strong></div>
     <div class="progress"><div style="width:${percent}%"></div></div>
-    <small>Al llegar al límite, Cleave descarta los archivos más antiguos. También revisa los temporales al abrir un proyecto.</small>
+    <small>${tr('limit')}</small>
     </div>
-    ${row('Diagnósticos de fallos', bytes(errors))}
-    ${row('Proyectos y notas', bytes(projects))}
-    ${row('Imágenes y medios guardados', bytes(media))}
-    ${row('Perfil de Edge de Cleave', bytes(profile))}
-    <p>La limpieza elimina vistas previas y diagnósticos. Conserva tus proyectos, medios, exportaciones y el perfil de Edge.</p>
+    ${row(tr('diagnostics'), bytes(errors))}
+    ${row(tr('projectsNotes'), bytes(projects))}
+    ${row(tr('savedMedia'), bytes(media))}
+    ${row(tr('edge'), bytes(profile))}
+    <p>${tr('cleanupHint')}</p>
     <small id="storageInfo" role="status">${html(message)}</small>
-    <div class="actions"><button class="border" id="clearCache">${icon('Trash2')} Limpiar caché y diagnósticos</button>
-    <button class="primary" id="storageDone">Listo</button></div>`
+    <div class="actions"><button class="border" id="clearCache">${icon('Trash2')} ${tr('clearCache')}</button>
+    <button class="primary" id="storageDone">${tr('done')}</button></div>`
 }
 
 export function bindStorage(pause: () => void, reset: () => void) {
   let revision = 0
   async function show(clear = false) {
     const ticket = ++revision
-    const title = 'Almacenamiento local'
+    const title = tr('localStorage')
     modal(
       title,
       '<p id="readingStorage">' +
-        (clear ? 'Limpiando temporales…' : 'Calculando el espacio utilizado…') +
+        (clear ? tr('cleaning') : tr('calculating')) +
         '</p>',
     )
     const visible = () => ticket === revision && dialog.open && !!$('readingStorage')
@@ -47,9 +48,9 @@ export function bindStorage(pause: () => void, reset: () => void) {
       if (!visible()) return
       const status = clear
         ? usage.cache + usage.errors === 0
-          ? 'Limpieza completada.'
-          : 'Algunos archivos siguen en uso.'
-        : 'El perfil incluye componentes administrados por Edge.'
+          ? tr('cleaned')
+          : tr('inUse')
+        : tr('edgeHint')
       if (clear) reset()
       modal(title, panel(usage, status))
       $('clearCache').onclick = () => void show(true)

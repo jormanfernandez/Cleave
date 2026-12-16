@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Project, Preset, Job } from './types'
 import { $, api, bytes, clock, dialog, html, icon, input, modal, videoRate } from './common'
 import { titlePng } from './preview'
@@ -28,21 +29,21 @@ const button = (id: string) => $<HTMLButtonElement>(id)
 function lock(active: boolean) {
   busy = active
   button('close').disabled = active
-  $('export').innerHTML = icon('ArrowUpFromLine') + (active ? 'Exportando…' : 'Exportar')
+  $('export').querySelector('span')!.textContent = active ? tr('exporting') : tr('export')
 }
 function result(job: Job) {
   const done = job.state === 'done'
   const title = done
-    ? 'Video exportado'
+    ? tr('exportSuccess')
     : job.state === 'cancelled'
-      ? 'Exportación cancelada'
-      : 'No se pudo exportar'
+      ? tr('exportCancelled')
+      : tr('exportFailed')
   lock(false)
   modal(
     title,
     `<p class="wrap">${html(job.message)}</p>
     ${done ? `<div class="summary wrap">${html(job.output)}</div>` : ''}
-    <div class="actions">${done ? `<button class="border" id="folder">${icon('FolderOpen')} Mostrar en carpeta</button>` : ''}<button class="primary" id="done">Cerrar</button></div>`,
+    <div class="actions">${done ? `<button class="border" id="folder">${icon('FolderOpen')} ${tr('showFolder')}</button>` : ''}<button class="primary" id="done">${tr('close')}</button></div>`,
   )
   $('done').onclick = () => dialog.close()
   if (done) $('folder').onclick = () => void api('folder')
@@ -65,16 +66,16 @@ function failure(e: unknown) {
 function progress() {
   lock(true)
   modal(
-    'Exportando MP4',
+    tr('exportingMP4'),
     `<p class="wrap">${html(current?.output)}</p>
-    <div class="progress"><div id="bar"></div></div><div class="line"><b id="pct">0 %</b><small>Podés cancelar sin modificar los originales.</small></div>
-    <div class="actions"><button class="border" id="stop">Cancelar exportación</button></div>`,
+    <div class="progress"><div id="bar"></div></div><div class="line"><b id="pct">0 %</b><small>${tr('safeCancel')}</small></div>
+    <div class="actions"><button class="border" id="stop">${tr('cancelExport')}</button></div>`,
   )
   $('stop').onclick = async () => {
     await api('cancel')
     if ($('stop')) {
       button('stop').disabled = true
-      $('stop').textContent = 'Cancelando…'
+      $('stop').textContent = tr('cancelling')
     }
   }
   void poll()
@@ -93,13 +94,13 @@ function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) 
   const selected = select.value
   const best = hardware.find((e) => e.id === preferred)
   const options = hardware.map((e) => {
-    const suffix = !e.available ? ' · no disponible' : e.experimental ? ' · experimental' : ''
+    const suffix = !e.available ? tr('unavailable') : e.experimental ? ' · experimental' : ''
     const option = new Option(e.label + suffix, e.id)
     option.disabled = !e.available
     return option
   })
   select.replaceChildren(
-    new Option('Automática · ' + (best?.label ?? 'CPU'), 'auto'),
+    new Option(tr('auto') + ' · ' + (best?.label ?? 'CPU'), 'auto'),
     ...options,
     new Option('CPU · Software', 'cpu'),
   )
@@ -108,11 +109,11 @@ function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) 
   const hint = $('encoderHint')
   const unavailable = engine && !engine.available
   if (unavailable) {
-    hint.textContent = engine.label + ' no está disponible para ' + codec.toUpperCase() + '. Elegí otro motor.'
+    hint.textContent = tr('engineUnavailable', engine.label, codec.toUpperCase())
   } else if (engine?.experimental) {
-    hint.textContent = engine.label + ' es experimental. Probá un fragmento corto antes de exportar todo.'
+    hint.textContent = tr('experimental', engine.label)
   } else if (selected === 'auto' && !best) {
-    hint.textContent = 'Si hay que recodificar, se usará la CPU. La exportación puede tardar más.'
+    hint.textContent = tr('cpuFallback')
   } else {
     hint.textContent = ''
   }
@@ -124,15 +125,15 @@ export function showExport(project: Project) {
   if (busy) return
   const resolution = T.dimensions(project).join(' × ')
   modal(
-    'Exportar video',
+    tr('exportVideo'),
     `<div class="pair">
-    <label class="stack">Resolución<select id="resolution"><option value="0">Origen · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
-    <label class="stack">Códec<select id="codec"><option value="auto">Según el original</option><option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option></select></label>
-    <label class="stack">Perfil<select id="mode"><option value="balanced">Equilibrado</option><option value="quality">Mayor calidad</option><option value="small">Menor tamaño</option></select></label>
-    <label class="stack">Codificación<select id="encoder"><option value="auto">Automática</option><option value="cpu">CPU · Software</option></select></label></div>
-    <p id="encoderHint" role="status">Comprobando los codificadores disponibles…</p>
-    <div class="summary" id="estimate"></div><small>El tamaño es aproximado. La salida es SDR. Con el perfil equilibrado y la codificación automática, Cleave puede copiar el video completo sin recodificar si solo editaste el audio.</small>
-    <div class="actions"><button id="back">Cancelar</button><button disabled class="primary" id="saveVideo">${icon('ArrowUpFromLine')} Guardar MP4…</button></div>`,
+    <label class="stack">${tr('resolution')}<select id="resolution"><option value="0">${tr('source')} · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
+    <label class="stack">${tr('codec')}<select id="codec"><option value="auto">${tr('matchSource')}</option><option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option></select></label>
+    <label class="stack">${tr('profile')}<select id="mode"><option value="balanced">${tr('balanced')}</option><option value="quality">${tr('quality')}</option><option value="small">${tr('small')}</option></select></label>
+    <label class="stack">${tr('encoder')}<select id="encoder"><option value="auto">${tr('auto')}</option><option value="cpu">CPU · Software</option></select></label></div>
+    <p id="encoderHint" role="status">${tr('checking')}</p>
+    <div class="summary" id="estimate"></div><small>${tr('estimateHint')}</small>
+    <div class="actions"><button id="back">${tr('cancel')}</button><button disabled class="primary" id="saveVideo">${icon('ArrowUpFromLine')} ${tr('saveMP4')}</button></div>`,
   )
   const update = async () => {
     const id = ++request
@@ -144,8 +145,8 @@ export function showExport(project: Project) {
       const valid = updateEncoders(est)
       $('estimate').innerHTML =
         `<div class="line"><b>${est.width} × ${est.height} · ${videoRate(est.fps)}</b><strong>≈ ${bytes(est.bytes)}</strong></div>
-        <p>MP4 · ${est.codec.toUpperCase()} · ${(est.bitrate / 1e6).toFixed(2)} Mb/s · AAC estéreo</p>
-        <small>Duración ${clock(T.length(project))}</small>`
+        <p>MP4 · ${est.codec.toUpperCase()} · ${(est.bitrate / 1e6).toFixed(2)} Mb/s · ${tr('stereo')}</p>
+        <small>${tr('duration')} ${clock(T.length(project))}</small>`
       button('saveVideo').disabled = !valid
     } catch (e) {
       if (id === request && $('estimate')) {
@@ -181,7 +182,7 @@ export function showExport(project: Project) {
         bytesUsed += png.length
         if (bytesUsed > 48 * 1024 * 1024)
           throw Error(
-            'Los títulos superan el presupuesto de memoria. Reducí la resolución o la cantidad de títulos diferentes.',
+            tr('titlesTooLarge'),
           )
         titles[c.id] = png
         seen.set(shape, c.id)

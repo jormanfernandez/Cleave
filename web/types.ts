@@ -18,6 +18,7 @@ export interface Track {
   id: string
   kind: Kind
   name: string
+  autoName?: boolean
   gain: number
   muted: boolean
   locked: boolean

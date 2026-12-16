@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { testDirect } from './direct.mjs'
 import { testLibrary } from './library.mjs'
 import { testDrag } from './drag.mjs'
+import { testLanguage, switchLanguage } from './language.mjs'
 
 mkdirSync('.local', { recursive: true })
 const dir = mkdtempSync(resolve('.local', 'ui-'))
@@ -103,6 +104,7 @@ try {
   await page.goto(url)
   await page.locator('.tr-scroll').waitFor()
   await shot('empty')
+  await testLanguage({ page, dir, click, shot })
   await click('#storage')
   await page.locator('#clearCache').waitFor()
   assert.match(await page.innerText('#dialog'), /1 GiB/)
@@ -162,12 +164,23 @@ try {
   await click('#tabNotes')
   await page.fill('#notes', 'Nota de prueba')
   assert.deepEqual(readdirSync(join(dir, 'Proyectos')), [])
+  const at = await page.inputValue('#position')
+  await switchLanguage(page, 'en')
+  assert.equal(await page.inputValue('#position'), at)
+  assert.equal(await page.inputValue('#caption'), 'Cleave · prueba en vertical')
+  assert.equal(await page.inputValue('#notes'), 'Nota de prueba')
+  assert.equal(await page.textContent('#saved'), 'Unsaved')
+  assert.match(await page.innerText('#settings'), /Transform/)
+  await shot('english')
   await click('#export')
+  assert.equal(await page.textContent('#dialog h2'), 'Export video')
   await page.selectOption('#resolution', '720')
   await page.waitForFunction(() => document.getElementById('estimate').textContent.includes('720 × 1280'))
   await shot('export')
   await click('#saveVideo')
   await page.locator('#done').waitFor({ timeout: 90000 })
+  assert.equal(await page.textContent('#dialog h2'), 'Video exported')
+  assert.match(await page.innerText('#dialog'), /Stereo AAC/)
   console.log(await page.innerText('#dialog'))
   assert(existsSync(output))
   const probe = JSON.parse(run('ffprobe', ['-show_streams', '-show_format', '-of', 'json', output]))
@@ -185,6 +198,8 @@ try {
     'bytes',
   )
   await click('#done')
+  await switchLanguage(page, 'es')
+  assert.equal(await page.innerText('#export'), 'Exportar')
   assert.deepEqual(readdirSync(join(dir, 'Proyectos')), [])
   await page.locator('#notes').press('Control+s')
   assert.equal(await page.inputValue('#saveName'), basename(source).replace(/\.[^.]+$/, ''))

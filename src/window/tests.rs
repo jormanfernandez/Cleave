@@ -210,8 +210,20 @@ fn close_test(url: &str, dir: &Path, bin: &Path, drops: DropInbox) -> Result<()>
         unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))? };
         wait_for(&web, "!!document.querySelector('dialog[open] #saveFirst')")
     };
+    let switch_language = |code: &str, expected: &str| -> Result<()> {
+        script(&web, &format!(
+            "(() => {{const el = document.querySelector('#language'); el.value = '{code}'; el.dispatchEvent(new Event('change'))}})()"
+        ))?;
+        wait_for(&web, &format!("document.title === '{expected} — Cleave'"))
+    };
+    switch_language("en", "Untitled")?;
     request()?;
+    wait_for(
+        &web,
+        "document.querySelector('#saveFirst').textContent === 'Save and continue'",
+    )?;
     script(&web, "document.querySelector('#cancelAction').click()")?;
+    switch_language("es", "Sin título")?;
     assert_eq!(
         script(&web, "document.querySelectorAll('.tr-clip').length")?,
         "1"

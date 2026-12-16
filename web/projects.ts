@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Project } from './types'
 import { $, input, html, api, dialog, modal, notify } from './common'
 import { projectDialog, confirmAction, saveDialog, type Entry, type Library } from './projectDialog'
@@ -30,8 +31,11 @@ export class Projects {
   get dirty() {
     return this.saved !== this.generation
   }
+  get displayName() {
+    return this.draft ? tr('untitled') : this.current().name
+  }
   get suggestion() {
-    return this.current().assets[0]?.name.replace(/\.[^.]+$/, '') || 'Sin título'
+    return this.current().assets[0]?.name.replace(/\.[^.]+$/, '') || tr('untitled')
   }
   start() {
     this.indicate()
@@ -41,16 +45,16 @@ export class Projects {
   ready() {
     return this.activating
   }
-  private indicate() {
+  indicate() {
     input('name').readOnly = this.draft
     $('closeProject').hidden = this.draft && !this.dirty
     const save = $<HTMLButtonElement>('saveProject')
     save.disabled = !this.draft && !this.dirty
-    const title = this.draft ? 'Guardar como proyecto (Ctrl + S)' : 'Guardar cambios (Ctrl + S)'
+    const title = this.draft ? tr('saveAsTip') : tr('saveChanges')
     save.title = title
     save.setAttribute('aria-label', title)
-    $('notesHint').textContent = 'Guardá el proyecto con Ctrl + S para conservar las notas.'
-    $('saved').textContent = this.dirty ? 'Sin guardar' : this.draft ? 'Edición rápida' : 'Guardado'
+    $('notesHint').textContent = tr('keepNotes')
+    $('saved').textContent = this.saving ? tr('saving') : this.dirty ? tr('unsaved') : this.draft ? tr('quickEdit') : tr('saved')
     $('saved').classList.toggle('pending', this.dirty)
   }
   changed() {
@@ -66,7 +70,7 @@ export class Projects {
     const snapshot = this.saving ? structuredClone(original) : original
     const previous = this.saving
     this.requested = generation
-    $('saved').textContent = 'Guardando…'
+    $('saved').textContent = tr('saving')
     const run = async () => {
       if (previous) await previous
       const p = this.current()
@@ -98,13 +102,13 @@ export class Projects {
       if (input('name').value === originalName) input('name').value = p.name
       document.title = p.name + ' — Cleave'
     }
-    notify('El proyecto cambió en disco. Tus cambios se guardaron en una copia y seguís editándola.')
+    notify(tr('conflict'))
   }
   requestSave(then?: () => void) {
     if (this.draft) {
-      saveDialog(this.suggestion, (name) => void this.commit('Guardando proyecto…', () => this.promote(name), then))
+      saveDialog(this.suggestion, (name) => void this.commit(tr('savingProject'), () => this.promote(name), then))
     } else if (then) {
-      void this.commit('Guardando cambios…', () => this.flush(), then)
+      void this.commit(tr('savingChanges'), () => this.flush(), then)
     } else void this.flush().catch(notify)
   }
   private async promote(name: string) {
@@ -120,11 +124,11 @@ export class Projects {
     input('name').value = p.name
     document.title = p.name + ' — Cleave'
     this.indicate()
-    if (!p.assets.length) $('empty').querySelector('p')!.textContent = 'El primer archivo se agrega a la línea de tiempo.'
+    if (!p.assets.length) $('empty').querySelector('p')!.textContent = tr('firstFile')
     close()
   }
   private waiting(message: string) {
-    modal('Proyectos', '<p>' + html(message) + '</p>')
+    modal(tr('projects'), '<p>' + html(message) + '</p>')
     const panel = $('body').firstElementChild!
     return () => dialog.open && panel.isConnected
   }
@@ -136,7 +140,7 @@ export class Projects {
     try {
       await run()
     } catch (e) {
-      modal('No se pudo completar la operación', '<p>' + html(e) + '</p>')
+      modal(tr('operationFailed'), '<p>' + html(e) + '</p>')
       return
     } finally {
       dismiss.disabled = this.locked = false
@@ -155,33 +159,33 @@ export class Projects {
   async beforeLeaving(proceed: () => void, cancel: () => void = close) {
     if (this.locked) return
     if (this.saving) {
-      const active = this.waiting('Terminando de guardar…')
+      const active = this.waiting(tr('finishingSave'))
       try {
         await this.saving
       } catch (e) {
-        if (active()) modal('No se pudo guardar', '<p>' + html(e) + '</p>')
+        if (active()) modal(tr('saveFailed'), '<p>' + html(e) + '</p>')
         return
       }
       if (!active()) return
     }
     if (!this.dirty) return proceed()
-    confirmAction('¿Guardar antes de salir?', 'Tenés cambios sin guardar en “' + this.current().name + '”. Si salís sin guardar, se perderán esos cambios.',
-      'Salir sin guardar', proceed, cancel, () => this.requestSave(proceed))
+    confirmAction(tr('saveBeforeExit'), tr('unsavedWarning', this.displayName),
+      tr('discard'), proceed, cancel, () => this.requestSave(proceed))
   }
   private switchTo(target: Target, direct = false) {
     if (target === this.current().id) return close()
     void this.beforeLeaving(() => void this.open(target), direct ? close : () => void this.show())
   }
   private async open(target: Target) {
-    const active = this.waiting('Abriendo…')
+    const active = this.waiting(tr('opening'))
     try {
       const generation = this.generation
       const opened = typeof target === 'string' ? await api<Opened>('open', target) : undefined
       if (!active()) return
-      if (generation !== this.generation) throw Error('El montaje cambió. Volvé a abrir Proyectos.')
+      if (generation !== this.generation) throw Error(tr('editChanged'))
       const project = typeof target === 'string' ? opened!.project : target
       T.validate(project)
-      await this.commit('Abriendo…', async () => {
+      await this.commit(tr('opening'), async () => {
         await this.activate(project, opened?.token)
         if (!opened && !this.draft) {
           this.changed()
@@ -189,31 +193,31 @@ export class Projects {
         }
         close()
         if (opened?.missing.length)
-          notify('No se encontraron los originales de ' + opened.missing.join(', ') + '. Volvé a colocarlos en su ubicación.')
+          notify(tr('missingOriginal', opened.missing.join(', ')))
       })
     } catch (e) {
-      if (active()) modal('No se pudo abrir el proyecto', '<p>' + html(e) + '</p>')
+      if (active()) modal(tr('openFailed'), '<p>' + html(e) + '</p>')
     }
   }
   private remove(entries: Entry[]) {
     const current = entries.some((entry) => entry.id === this.current().id)
-    const label = entries.length === 1 ? 'Eliminar proyecto' : 'Eliminar ' + entries.length + ' proyectos'
-    const subject = entries.length === 1 ? '“' + entries[0].name + '”' : 'los ' + entries.length + ' proyectos de la lista'
-    const detail = `Vas a eliminar ${subject} con sus ediciones y notas. Esta acción no se puede deshacer.` +
-      (current ? ' El proyecto abierto se cerrará.' : '') +
-      (current && this.dirty ? ' Se perderán también los cambios sin guardar.' : '') +
-      '\n\nLos originales y las exportaciones se conservan.'
-    confirmAction(label, detail, label, () => void this.commit('Eliminando…', async () => {
+    const label = entries.length === 1 ? tr('deleteProject') : tr('deleteMany', entries.length)
+    const subject = entries.length === 1 ? '“' + entries[0].name + '”' : tr('listedProjects', entries.length)
+    const detail = tr('deleteWarning', subject) +
+      (current ? tr('willClose') : '') +
+      (current && this.dirty ? tr('willLoseChanges') : '') +
+      '\n\n' + tr('keepOriginals')
+    confirmAction(label, detail, label, () => void this.commit(tr('deleting'), async () => {
       const selection = entries.map(({ id, revision }) => ({ id, revision }))
       const { deleted } = await api<{ deleted: string[] }>('delete-projects', selection)
       if (deleted.includes(this.current().id)) await this.activate(T.draft())
       if (deleted.length !== entries.length)
-        throw Error('No se pudieron eliminar todos los proyectos seleccionados. Volvé a abrir Proyectos para revisar la lista.')
+        throw Error(tr('deleteFailed'))
       await this.show()
     }), () => void this.show())
   }
   async show() {
-    const active = this.waiting('Leyendo proyectos…')
+    const active = this.waiting(tr('loadingProjects'))
     try {
       await this.ready()
       await this.saving
@@ -228,7 +232,7 @@ export class Projects {
         remove: (entries) => this.remove(entries),
       })
     } catch (e) {
-      if (active()) modal('No se pudieron listar los proyectos', '<p>' + html(e) + '</p>')
+      if (active()) modal(tr('listFailed'), '<p>' + html(e) + '</p>')
     }
   }
 }

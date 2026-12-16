@@ -1,4 +1,5 @@
 // @ts-check
+import { tr } from './i18n.mjs'
 /** @typedef {import('./types').Project} Project */
 /** @typedef {import('./types').Clip} Clip */
 /** @typedef {import('./types').Asset} Asset */
@@ -36,14 +37,24 @@ export function dimensions(p, resolution = 0) {
   return r >= 1 ? [even(short * r), even(short)] : [even(short), even(short / r)]
 }
 /** @param {Kind} kind @param {string} name @returns {Track} */
-const channel = (kind, name) => ({ id: uid(), kind, name, gain: 1, muted: false, locked: false })
+const channel = (kind, name) => ({
+  id: uid(), kind, name, gain: 1, muted: false, locked: false,
+  ...(kind === 'text' && { autoName: true }),
+})
+// Legacy projects have no flag. Treat their names as user-provided.
+/** @param {Track} t */
+export function trackName(t) {
+  if (!t.autoName || t.kind !== 'text') return t.name
+  return t.name === 'Títulos' ? tr('titles') : t.name.replace(/^Texto (?=\d+$)/, tr('text') + ' ')
+}
+
 // Never persisted. A named project always gets a fresh ID, even if its name is "Sin título".
 export const DRAFT_ID = '0'.repeat(32)
 export const draft = () => ({ ...project('Sin título'), id: DRAFT_ID })
 
 /** @param {Project} p @param {string} id */
 export function removeAsset(p, id) {
-  if (!p.assets.some((a) => a.id === id)) throw Error('El medio ya no está en la biblioteca')
+  if (!p.assets.some((a) => a.id === id)) throw Error(tr('mediaGone'))
   unlocked(p, p.clips.filter((c) => c.asset === id))
   p.clips = p.clips.filter((c) => c.asset !== id)
   p.assets = p.assets.filter((a) => a.id !== id)
@@ -93,14 +104,14 @@ export function clearEmptyTracks(p) {
 /** @param {Project} p @param {Clip} c @returns {Track} */
 export function track(p, c) {
   const t = p.tracks.find((t) => t.id === c.track)
-  if (!t) throw Error('Pista ausente')
+  if (!t) throw Error(tr('trackMissing'))
   return t
 }
 /** @param {Project} p @param {Clip} c */
 export const linked = (p, c) => (c.group ? p.clips.filter((v) => v.group === c.group) : [c])
 /** @param {Project} p @param {Clip[]} list */
 export function unlocked(p, list) {
-  if (list.some((c) => track(p, c).locked)) throw Error('Desbloqueá la pista antes de editarla')
+  if (list.some((c) => track(p, c).locked)) throw Error(tr('unlockFirst'))
 }
 /** @param {Project} p */
 export function validate(p) {
@@ -109,35 +120,35 @@ export function validate(p) {
   const assets = new Map(p.assets.map((a) => [a.id, a]))
   for (const c of p.clips) {
     const lane = tracks.get(c.track)
-    if (!lane) throw Error('Pista ausente')
+    if (!lane) throw Error(tr('trackMissing'))
     lane.push(c)
   }
   for (const t of p.tracks) {
     let cursor = 0
     for (const c of (tracks.get(t.id) ?? []).sort((a, b) => a.start - b.start)) {
       if (c.start < cursor - 1e-5)
-        throw Error('Ya hay un clip en ese lugar. Usá otra pista o movelo a un espacio libre.')
+        throw Error(tr('occupied'))
       if (c.start < 0 || c.offset < 0 || c.duration < 0.001 || !Number.isFinite(c.offset + end(c)))
-        throw Error('Duración o posición inválida')
+        throw Error(tr('invalidDuration'))
       const a = assets.get(c.asset)
-      if (t.kind !== 'text' && !a) throw Error('Archivo ausente en el proyecto')
+      if (t.kind !== 'text' && !a) throw Error(tr('missingFile'))
       if (
         (t.kind === 'video' && a?.kind === 'audio') ||
         (t.kind === 'text' && a) ||
         (t.kind === 'audio' && !a?.audio[c.stream])
       )
-        throw Error('El clip no es compatible con esta pista')
+        throw Error(tr('incompatible'))
       if (a && a.kind !== 'image' && c.offset + c.duration > a.duration + 1e-5)
-        throw Error('El corte supera la duración del archivo')
+        throw Error(tr('tooLong'))
       if ([c.stretchX ?? 1, c.stretchY ?? 1].some((v) => !Number.isFinite(v) || v < 0.001 || v > 100))
-        throw Error('Tamaño de clip fuera de rango')
+        throw Error(tr('invalidSize'))
       if (
         c.crop.length !== 4 ||
         c.crop.some((n) => !Number.isFinite(n) || n < 0) ||
         c.crop[0] + c.crop[2] > 0.980000001 ||
         c.crop[1] + c.crop[3] > 0.980000001
       )
-        throw Error('Dejá al menos un 2% de imagen visible por eje')
+        throw Error(tr('visibleArea'))
       cursor = end(c)
     }
   }
@@ -186,7 +197,7 @@ export function insert(p, a, start, preferred = '', separate = false) {
       filter: 'none',
       blur: 0,
       gain: 1,
-      text: kind === 'text' ? 'Tu texto' : '',
+      text: kind === 'text' ? tr('yourText') : '',
       size: 6,
       color: '#ffffff',
       box: true,
@@ -199,7 +210,7 @@ export function insert(p, a, start, preferred = '', separate = false) {
     if (a.kind !== 'audio') add('video')
     a.audio.forEach((_, i) => add('audio', i))
   }
-  if (!added.length) throw Error('El archivo no contiene pistas compatibles')
+  if (!added.length) throw Error(tr('noTracks'))
   return added[0]
 }
 /** @typedef {'start' | 'end' | 'new' | 'time'} Placement */
@@ -210,14 +221,14 @@ export function insert(p, a, start, preferred = '', separate = false) {
 function insertionPoint(p, a, placement, time, trackId) {
   if (placement === 'new') return time
   const target = p.tracks.find((t) => t.id === trackId)
-  if (!target) throw Error('Pista ausente')
-  if (target.locked) throw Error('Desbloqueá la pista de destino')
+  if (!target) throw Error(tr('trackMissing'))
+  if (target.locked) throw Error(tr('unlockTarget'))
   const kind = a.kind === 'audio' ? 'audio' : 'video'
-  if (target.kind !== kind) throw Error('Soltá el archivo sobre una pista de ' + kind)
+  if (target.kind !== kind) throw Error(tr('dropOnTrack', kind))
   if (placement === 'start') return 0
   if (placement === 'end') return trackEnd(p, trackId)
   if (placement === 'time') return time
-  throw Error('Destino inválido')
+  throw Error(tr('invalidTarget'))
 }
 /**
  * @param {Project} p @param {string} trackId @param {number} start
@@ -274,7 +285,7 @@ export function dropAsset(p, a, placement, time = 0, trackId = '') {
 /** @param {Project} p @param {Clip} c @param {number} time @param {boolean} [single] */
 export function split(p, c, time, single = false) {
   if (time <= c.start + 0.001 || time >= end(c) - 0.001)
-    throw Error('Poné el cabezal dentro del clip seleccionado')
+    throw Error(tr('movePlayhead'))
   const list = single ? [c] : linked(p, c)
   unlocked(p, list)
   if (single) c.group = ''
@@ -309,19 +320,19 @@ export function join(p, c, closeGap) {
       right.stream !== v.stream ||
       Math.abs(v.offset + v.duration - right.offset) > 1e-5
     )
-      throw Error('Seleccioná la mitad izquierda de un corte continuo del mismo original')
-    if (!closeGap && Math.abs(end(v) - right.start) > 1e-5) throw Error('Hay un hueco entre clips')
+      throw Error(tr('selectLeft'))
+    if (!closeGap && Math.abs(end(v) - right.start) > 1e-5) throw Error(tr('gap'))
     const { id, group, start, offset, duration, ...style } = v
     const { id: i, group: g, start: s, offset: o, duration: d, ...other } = right
     if (JSON.stringify(style) !== JSON.stringify(other))
-      throw Error('Los dos clips tienen ajustes diferentes')
+      throw Error(tr('differentSettings'))
     return { v, right }
   })
   unlocked(p, pairs.map((pair) => pair.right).concat(list))
   if (
     pairs.some(({ right }) => right.group !== pairs[0].right.group || linked(p, right).length !== list.length)
   )
-    throw Error('Desvinculá los clips para unirlos de a uno')
+    throw Error(tr('unlinkFirst'))
   for (const { v, right } of pairs) {
     v.duration += right.duration
     p.clips.splice(p.clips.indexOf(right), 1)
@@ -338,7 +349,7 @@ export function changeTime(p, c, delta, mode) {
     if (shift) v.start = Math.max(0, v.start + delta)
     if (mode === 'in' || mode === 'source') {
       if (asset && asset.kind !== 'image' && v.offset + delta < -1e-6)
-        throw Error('Llegaste al inicio del original')
+        throw Error(tr('atStart'))
       v.offset = Math.max(0, v.offset + delta)
       v.duration -= delta
     }
@@ -386,10 +397,10 @@ export function prepareDrag(p, c, mode, playhead) {
     const target = mode === 'move' ? to : c.track
     const lane = channels.get(target)
     let error = ''
-    if (!lane || lane.kind !== channels.get(c.track)?.kind) error = 'Elegí una pista del mismo tipo'
-    else if (lane.locked) error = 'Desbloqueá la pista de destino'
+    if (!lane || lane.kind !== channels.get(c.track)?.kind) error = tr('sameType')
+    else if (lane.locked) error = tr('unlockTarget')
     else if (group.some((v) => v !== c && v.track === target))
-      error = 'Las pistas vinculadas necesitan canales distintos'
+      error = tr('differentTracks')
     let delta = frame(p, position) - origin
     if (radius > 0) {
       const offsets = mode === 'move' ? [0, c.duration] : [0]
@@ -413,7 +424,7 @@ export function prepareDrag(p, c, mode, playhead) {
             o.start < end(v) + delta - 1e-5,
         ),
       )
-      if (collision) error = 'Ya hay un clip en ese lugar. Elegí un espacio libre.'
+      if (collision) error = tr('chooseSpace')
     }
     return { delta, target, error }
   }

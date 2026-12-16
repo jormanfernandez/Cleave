@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Project, Clip, Track, Asset } from './types'
 import * as T from './timeline.mjs'
 import { Waves } from './waves'
@@ -58,22 +59,22 @@ function tool(name: Icon, title: string, caption = '') {
   return `<button type="button" data-tool="${name}" title="${title}" aria-label="${title}">${icon(name)}${caption ? `<span>${caption}</span>` : ''}</button>`
 }
 function toolbar() {
-  return `<div class="tr-tools" role="toolbar" aria-label="Edición de pistas">
-    ${tool('split', 'Dividir vinculados (S)', 'Dividir')}
-    ${tool('single', 'Dividir solo esta pista (Mayús + S)')}
-    ${tool('join', 'Unir con el corte siguiente y cerrar el hueco (J)', 'Unir')}
-    ${tool('unlink', 'Desvincular pistas (U)')}
-    ${tool('delete', 'Eliminar (Supr)')}
+  return `<div class="tr-tools" role="toolbar" aria-label="${tr('trackTools')}">
+    ${tool('split', tr('splitLinked'), tr('split'))}
+    ${tool('single', tr('splitOnlyTip'))}
+    ${tool('join', tr('joinTip'), tr('join'))}
+    ${tool('unlink', tr('unlinkTip'))}
+    ${tool('delete', tr('deleteTip'))}
     <i></i>
-    ${tool('text', 'Agregar texto (T)', 'Texto')}
-    ${tool('marker', 'Alternar marcador (M)', 'Marcador')}
+    ${tool('text', tr('addText'), tr('text'))}
+    ${tool('marker', tr('toggleMarker'), tr('marker'))}
     <div class="tr-push"></div>
-    ${tool('snap', 'Imán para alinear bordes (Alt lo desactiva al arrastrar)')}
+    ${tool('snap', tr('snap'))}
     <i></i>
-    ${tool('fit', 'Ajustar todo a la ventana')}
-    ${tool('minus', 'Alejar')}
-    <input class="tr-zoom" title="Zoom (Ctrl + rueda)" aria-label="Zoom de la línea de tiempo" type="range" min="0" max="1000" value="0">
-    ${tool('plus', 'Acercar')}
+    ${tool('fit', tr('fitAll'))}
+    ${tool('minus', tr('zoomOut'))}
+    <input class="tr-zoom" title="${tr('zoomTip')}" aria-label="${tr('zoom')}" type="range" min="0" max="1000" value="0">
+    ${tool('plus', tr('zoomIn'))}
   </div>`
 }
 
@@ -110,7 +111,7 @@ export class Tracks {
   private readonly lanes: HTMLElement
   private readonly head: HTMLElement
   private readonly line: HTMLElement
-  private readonly slider: HTMLInputElement
+  private slider!: HTMLInputElement
   private readonly guide: HTMLElement
   private readonly clipNodes = new Map<string, HTMLElement>()
   private readonly rows = new Map<string, HTMLElement>()
@@ -136,34 +137,37 @@ export class Tracks {
     private host: TrackHost,
   ) {
     root.classList.add('tracks')
-    root.innerHTML = toolbar()
-    this.slider = root.querySelector('.tr-zoom')!
     this.scroll = el('tr-scroll', root)
     this.space = el('tr-space', this.scroll)
     const header = el('tr-header', this.space)
     this.corner = el('tr-corner', header)
-    this.corner.innerHTML = `${icon('layers')}<span>Agregar pista</span>${icon('caret')}
-      <select title="Agregar pista" aria-label="Agregar pista">
-        <option value="" disabled selected>Agregar pista</option>
-        <option value="add-video">Video</option><option value="add-audio">Audio</option>
-        <option value="add-text">Texto</option>
-        <option value="clear">Quitar pistas vacías</option>
-      </select>
-      <div class="tr-drop" data-placement="new">${icon('plus')} Nueva pista</div>`
     this.ruler = document.createElement('canvas')
     this.ruler.className = 'tr-ruler'
-    this.ruler.title = 'Arrastrá para explorar · Ctrl + rueda para ampliar'
     header.append(this.ruler)
     this.head = el('tr-head', header)
     this.lanes = el('tr-lanes', this.space)
     this.line = el('tr-line', this.space)
     this.guide = el('tr-guide', this.space)
     this.guide.hidden = true
+    this.localize()
     this.bind()
     this.render()
   }
 
-  private bind() {
+  localize() {
+    this.root.style.setProperty('--wave-hint', JSON.stringify(tr('waveHint')))
+    this.root.querySelector('.tr-tools')?.remove()
+    this.root.insertAdjacentHTML('afterbegin', toolbar())
+    this.slider = this.root.querySelector('.tr-zoom')!
+    this.ruler.title = tr('scrub')
+    this.corner.innerHTML = `${icon('layers')}<span>${tr('addTrack')}</span>${icon('caret')}
+      <select title="${tr('addTrack')}" aria-label="${tr('addTrack')}">
+        <option value="" disabled selected>${tr('addTrack')}</option>
+        <option value="add-video">Video</option><option value="add-audio">Audio</option>
+        <option value="add-text">${tr('text')}</option>
+        <option value="clear">${tr('clearTracks')}</option>
+      </select>
+      <div class="tr-drop" data-placement="new">${icon('plus')} ${tr('newTrack')}</div>`
     this.root.querySelector('.tr-tools')!.addEventListener('click', (e) => {
       const button = (e.target as Element).closest<HTMLButtonElement>('[data-tool]')
       if (button?.dataset.tool) this.tool(button.dataset.tool)
@@ -175,12 +179,15 @@ export class Tracks {
       if (key === 'clear')
         this.host.edit((p) => {
           if (!T.clearEmptyTracks(p))
-            throw Error('Se conserva una pista de cada tipo y las pistas bloqueadas.')
+            throw Error(tr('keepTracks'))
         })
       else if (key) this.host.action(key)
     }
     this.slider.oninput = () =>
       this.zoom(this.minScale() * (this.maxScale() / this.minScale()) ** (+this.slider.value / 1000))
+  }
+
+  private bind() {
     this.scroll.onwheel = (e) => {
       if (!e.ctrlKey) return
       e.preventDefault()
@@ -245,7 +252,7 @@ export class Tracks {
     for (const c of p.clips) this.clip(c, names.get(c.asset))
     if (!p.clips.length) {
       const lane = this.lanes.querySelector<HTMLElement>('.tr-video .tr-lane')
-      if (lane) el('tr-empty', lane).textContent = 'Arrastrá un video o una imagen acá'
+      if (lane) el('tr-empty', lane).textContent = tr('dropVideo')
     }
     this.highlight()
     this.layout()
@@ -261,13 +268,13 @@ export class Tracks {
     header.innerHTML = `${icon(t.kind)}<span class="tr-name"></span>
       ${
         audio
-          ? tool(t.muted ? 'muted' : 'speaker', t.muted ? 'Activar sonido' : 'Silenciar')
-          : tool(t.muted ? 'hidden' : 'eye', t.muted ? 'Mostrar pista' : 'Ocultar pista')
+          ? tool(t.muted ? 'muted' : 'speaker', t.muted ? tr('unmute') : tr('mute'))
+          : tool(t.muted ? 'hidden' : 'eye', t.muted ? tr('showTrack') : tr('hideTrack'))
       }
-      ${tool(t.locked ? 'locked' : 'open', t.locked ? 'Desbloquear pista' : 'Bloquear pista')}`
+      ${tool(t.locked ? 'locked' : 'open', t.locked ? tr('unlock') : tr('lock'))}`
     const name = header.querySelector<HTMLElement>('.tr-name')!
-    name.textContent = t.name
-    name.title = t.name + ' · Doble clic para cambiar el nombre'
+    name.textContent = T.trackName(t)
+    name.title = T.trackName(t) + tr('rename')
     name.ondblclick = () => this.rename(name, t)
     const [visible, lock] = header.querySelectorAll('button')
     visible.onclick = () =>
@@ -281,8 +288,8 @@ export class Tracks {
     if (audio) this.fader(header, t)
     if (t.kind !== 'text' && !t.locked) {
       const zones = el('tr-drops', header)
-      zones.innerHTML = `<div class="tr-drop" data-placement="start">Inicio</div>
-        <div class="tr-drop" data-placement="end">Final</div>`
+      zones.innerHTML = `<div class="tr-drop" data-placement="start">${tr('start')}</div>
+        <div class="tr-drop" data-placement="end">${tr('end')}</div>`
     }
     const lane = el('tr-lane', row)
     this.rows.set(t.id, lane)
@@ -292,23 +299,24 @@ export class Tracks {
     if (t.locked || node.childElementCount) return
     const input = document.createElement('input')
     input.type = 'text'
-    input.value = t.name
+    input.value = T.trackName(t)
     input.maxLength = 64
-    input.setAttribute('aria-label', 'Nombre de la pista')
+    input.setAttribute('aria-label', tr('trackName'))
     node.replaceChildren(input)
     input.focus()
     input.select()
     input.onkeydown = (e) => {
       e.stopPropagation()
-      if (e.key === 'Escape') input.value = t.name
+      if (e.key === 'Escape') input.value = T.trackName(t)
       if (e.key === 'Enter' || e.key === 'Escape') input.blur()
     }
     input.onblur = () => {
       const next = input.value.trim()
-      node.textContent = t.name
-      if (next && next !== t.name)
+      node.textContent = T.trackName(t)
+      if (next && next !== T.trackName(t))
         this.host.edit(() => {
           t.name = next
+          delete t.autoName
         })
     }
   }
@@ -320,10 +328,10 @@ export class Tracks {
     const output = strip.querySelector('output')!
     input.value = String(Math.round(t.gain * 100))
     input.disabled = t.locked
-    input.setAttribute('aria-label', 'Volumen de ' + t.name)
+    input.setAttribute('aria-label', tr('volume') + T.trackName(t))
     const paint = () => {
       output.textContent = input.value + '%'
-      input.title = 'Volumen de ' + t.name + ' · ' + input.value + '%'
+      input.title = tr('volume') + T.trackName(t) + ' · ' + input.value + '%'
       input.setAttribute('aria-valuetext', input.value + '%')
     }
     paint()
@@ -341,10 +349,10 @@ export class Tracks {
     node.dataset.clip = c.id
     node.tabIndex = 0
     node.setAttribute('role', 'button')
-    const label = name || c.text || 'Texto'
+    const label = name || c.text || tr('text')
     node.title = `${label} · ${stamp(c.start, 3)} – ${stamp(T.end(c), 3)}`
     node.innerHTML = `<div class="tr-caption">${c.group ? icon('link') : ''}<b></b><small></small></div>
-      <i data-handle="in" title="Recortar inicio"></i><i data-handle="out" title="Recortar final"></i>`
+      <i data-handle="in" title="${tr('trimIn')}"></i><i data-handle="out" title="${tr('trimOut')}"></i>`
     node.querySelector('b')!.textContent = label
     node.querySelector('small')!.textContent = stamp(c.duration, c.duration < 10 ? 2 : 0)
     if (c.asset) this.waves.register(c, node, !!lane.closest('.tr-audio'))
@@ -711,10 +719,10 @@ export class Tracks {
       drop = node && this.scroll.contains(node) ? this.destination(node, point, asset) : undefined
       blocked = !!drop && this.occupied(drop, asset)
       this.indicateDrop(drop, asset, blocked)
-      const instruction = node?.closest('.tr-row') ? 'Pista incompatible o bloqueada' : 'Arrastrá a una pista o a la regla'
-      tip.textContent = !drop ? instruction : blocked ? 'Ocupado · Usá la regla para crear otra pista' :
-        drop.placement === 'new' ? 'Nueva pista · ' + stamp(drop.time, 3) :
-        drop.placement === 'time' ? 'Soltá para insertar' : asset.name
+      const instruction = node?.closest('.tr-row') ? tr('blocked') : tr('dragTrack')
+      tip.textContent = !drop ? instruction : blocked ? tr('occupiedHint') :
+        drop.placement === 'new' ? tr('newTrack') + ' · ' + stamp(drop.time, 3) :
+        drop.placement === 'time' ? tr('dropInsert') : asset.name
       tip.classList.toggle('invalid', blocked || (!drop && !!node?.closest('.tr-row')))
       tip.style.left = Math.max(6, Math.min(innerWidth - 296, point.clientX + 14)) + 'px'
       tip.style.top = Math.max(6, point.clientY - 43) + 'px'

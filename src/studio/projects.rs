@@ -593,7 +593,10 @@ impl Studio {
         let conflict = changed_on_disk(&path, expected)?;
         if conflict {
             p.id = Uuid::new_v4().simple().to_string();
-            p.name.push_str(" (copia por conflicto)");
+            p.name.push_str(
+                self.language()
+                    .pick(" (copia por conflicto)", " (conflict copy)"),
+            );
             path = self.root.join(format!("{}.cleave", p.id));
         }
         let saved = write_project(&p, &path, !conflict && expected.is_some())?;

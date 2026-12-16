@@ -1,9 +1,21 @@
 ﻿[CmdletBinding()]
-param([switch]$Test, [switch]$Shortcut, [switch]$LocalRust, [switch]$PrepareOnly, [switch]$NoInstall, [switch]$Portable)
+param(
+    [switch]$Test, [switch]$Shortcut, [switch]$LocalRust, [switch]$PrepareOnly, [switch]$NoInstall, [switch]$Portable,
+    [ValidateSet('es', 'en')][Alias('Lang')][string]$Language = 'es',
+    [switch]$ChooseLanguage
+)
 
 $ErrorActionPreference = 'Stop'
 Import-Module Microsoft.PowerShell.Utility -Scope Local
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($ChooseLanguage) {
+    Write-Host 'Idioma inicial / Default language'
+    Write-Host '  1. Español (Latinoamérica)  [predeterminado / default]'
+    Write-Host '  2. English'
+    & "$env:SystemRoot\System32\choice.exe" /C 12 /N /T 15 /D 1 /M 'Elige / Choose [1, 2]'
+    if ($LASTEXITCODE -eq 2) { $Language = 'en' }
+    elseif ($LASTEXITCODE -ne 1) { throw 'No se pudo seleccionar el idioma.' }
+}
 function Assert-CleaveCommand([string]$Name) {
     if ($LASTEXITCODE -ne 0) { throw "Falló $Name ($LASTEXITCODE)" }
 }
@@ -75,7 +87,7 @@ function New-CleaveShortcut {
     $link.TargetPath = "$root\Cleave.exe"
     $link.WorkingDirectory = $root
     $link.IconLocation = "$root\Cleave.exe,0"
-    $link.Description = 'Cleave · Editor de video local'
+    $link.Description = if ($Language -eq 'en') { 'Cleave · Local video editor' } else { 'Cleave · Editor de video local' }
     $link.Save()
 }
 
@@ -84,7 +96,7 @@ function Invoke-CleavePnpm {
     else { pnpm @args }
 }
 
-$vars = 'Path','CARGO_HOME','RUSTUP_HOME','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER','CARGO_TARGET_DIR','PNPM_HOME'
+$vars = 'Path','CARGO_HOME','RUSTUP_HOME','CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER','CARGO_TARGET_DIR','PNPM_HOME','CLEAVE_DEFAULT_LANGUAGE'
 $saved = @{}
 foreach ($key in $vars) { $saved[$key] = [Environment]::GetEnvironmentVariable($key) }
 $scratch = $null
@@ -107,6 +119,7 @@ try {
     Invoke-CleavePnpm run ui
     Assert-CleaveCommand 'TypeScript'
     if ($Test) {
+        $env:CLEAVE_DEFAULT_LANGUAGE = 'es'
         node scripts/Icon.mjs --check
         Assert-CleaveCommand 'Ícono de Windows'
         Invoke-CleavePnpm test
@@ -124,6 +137,7 @@ try {
         node tests/editor.mjs
         Assert-CleaveCommand 'Editor'
     }
+    $env:CLEAVE_DEFAULT_LANGUAGE = $Language.ToLowerInvariant()
     cargo build --release --locked
     Assert-CleaveCommand 'Cargo release'
     if ($NoInstall) { return }

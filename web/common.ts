@@ -1,4 +1,6 @@
+import { tr, locale } from './i18n.mjs'
 import {
+  Globe,
   Save,
   createElement,
   HardDrive,
@@ -50,6 +52,7 @@ import {
 } from 'lucide'
 
 const icons = {
+  Globe,
   Save,
   HardDrive,
   Trash2,
@@ -108,9 +111,6 @@ export function bindIcons() {
   document.querySelectorAll<HTMLElement>('[data-i]').forEach((el) => {
     el.outerHTML = icon(el.dataset.i as keyof typeof icons)
   })
-  document
-    .querySelectorAll('button[title]')
-    .forEach((el) => el.setAttribute('aria-label', el.getAttribute('title')!))
 }
 export const html = (v: unknown) =>
   String(v)
@@ -126,14 +126,14 @@ export async function api<T = unknown>(op: string, payload: unknown = null): Pro
     body: JSON.stringify(payload),
   })
   const data = await res.json()
-  if (!res.ok) throw Error(data.error || 'No se pudo completar la operación')
+  if (!res.ok) throw Error(data.error || tr('operationFailed'))
   return data
 }
 
 export function bytes(n: number) {
   const i = n >= 1e9 ? 3 : n >= 1e6 ? 2 : n >= 1e3 ? 1 : 0
   return (
-    (n / 1000 ** i).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' ' + ['B', 'KB', 'MB', 'GB'][i]
+    (n / 1000 ** i).toLocaleString(locale(), { maximumFractionDigits: 1 }) + ' ' + ['B', 'KB', 'MB', 'GB'][i]
   )
 }
 export function clock(n: number) {
@@ -148,9 +148,9 @@ export function clock(n: number) {
 export function seconds(value: string) {
   const parts = value.trim().replace(',', '.').split(':')
   if (parts.length > 3 || !parts.every((s) => /^\d+(\.\d+)?$/.test(s)))
-    throw Error('Usá segundos o el formato hh:mm:ss.mmm')
+    throw Error(tr('timeFormat'))
   const time = parts.reduce((n, s) => n * 60 + Number(s), 0)
-  if (time > 86400) throw Error('Tiempo fuera de rango')
+  if (time > 86400) throw Error(tr('invalidTime'))
   return time
 }
 let timeout = 0

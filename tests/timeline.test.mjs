@@ -1,6 +1,28 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { messages, setLanguage, tr } from '../web/i18n.mjs'
 import * as T from '../web/timeline.mjs'
+
+test('both translations preserve placeholders and never reinterpret user text', () => {
+  const parameters = (s) => (s.match(/\{\d+\}/g) ?? []).sort()
+  for (const [key, pair] of Object.entries(messages)) {
+    assert.equal(pair.length, 2, key)
+    assert(pair.every((s) => s.trim().length), key)
+    assert.deepEqual(parameters(pair[0]), parameters(pair[1]), key)
+  }
+  const p = T.project('Sin título')
+  const layer = T.newTrack(p, 'text')
+  try {
+    setLanguage('en')
+    assert.equal(tr('confirmRemoval', '{1}', 'one clip').includes('“{1}” and one clip'), true)
+    assert.equal(T.trackName(layer), 'Text 2')
+    assert.equal(T.trackName({ ...layer, autoName: false }), 'Texto 2')
+    assert.equal(p.name, 'Sin título')
+    assert.throws(() => T.removeAsset(p, 'missing'), /no longer in the library/)
+  } finally {
+    setLanguage('es')
+  }
+})
 
 function sample() {
   const p = T.project('Demo')
@@ -32,7 +54,7 @@ test('removing a source handles split and unlinked streams atomically and protec
   const title = T.insert(p, null, 1)
   p.tracks.at(-1).locked = true
   const copy = structuredClone(p)
-  assert.throws(() => T.removeAsset(p, a.id), /Desbloqueá/)
+  assert.throws(() => T.removeAsset(p, a.id), /Desbloquea/)
   assert.deepEqual(p, copy)
   p.tracks.at(-1).locked = false
   T.removeAsset(p, a.id)
@@ -133,7 +155,7 @@ test('drag previews are side-effect free, frame aligned, and support moving to a
   assert.match(preview(2, 0, p.tracks.at(-1).id).error, /mismo tipo/)
   assert.deepEqual(p, original)
   layer.locked = true
-  assert.match(preview(2, 0, layer.id).error, /Desbloqueá/)
+  assert.match(preview(2, 0, layer.id).error, /Desbloquea/)
 })
 
 test('dragging trim handles stops at source, next clip and one frame', () => {
@@ -285,8 +307,8 @@ test('locked, incompatible and missing destinations cannot redirect or partially
   const mic = p.tracks.at(-1)
   mic.locked = true
   const before = structuredClone(p)
-  assert.throws(() => T.dropAsset(p, a, 'start', 0, c.track), /Desbloqueá/)
-  assert.throws(() => T.dropAsset(p, a, 'end', 0, mic.id), /Desbloqueá/)
+  assert.throws(() => T.dropAsset(p, a, 'start', 0, c.track), /Desbloquea/)
+  assert.throws(() => T.dropAsset(p, a, 'end', 0, mic.id), /Desbloquea/)
   assert.throws(() => T.dropAsset(p, a, 'end', 0, p.tracks[2].id), /video/)
   assert.throws(() => T.dropAsset(p, a, 'time', 0, 'missing'), /ausente/)
   assert.deepEqual(p, before)

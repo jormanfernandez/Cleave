@@ -34,6 +34,12 @@ pub struct Track {
     pub id: String,
     pub kind: String,
     pub name: String,
+    #[serde(
+        default,
+        rename = "autoName",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub auto_name: bool,
     pub gain: f64,
     pub muted: bool,
     pub locked: bool,

@@ -1,3 +1,5 @@
+import { tr } from './i18n.mjs'
+import { bindLanguage } from './language'
 import type { Asset, Clip, Kind, Project } from './types'
 import * as T from './timeline.mjs'
 import { Tracks } from './tracks'
@@ -41,6 +43,12 @@ const clip = () => p.clips.find((c) => c.id === selected)
 const button = (id: string) => $<HTMLButtonElement>(id)
 const canvas = $<HTMLCanvasElement>('screen')
 const projects = new Projects(current, load)
+bindLanguage(() => {
+  tracks.localize()
+  projects.indicate()
+  recentAssets = ''
+  render()
+})
 bindIcons()
 const tracks = new Tracks($('tracks'), {
   pause: () => preview.pause(),
@@ -183,8 +191,8 @@ function resize() {
 }
 function render() {
   if (!clip()) selected = ''
-  document.title = p.name + ' — Cleave'
-  input('name').value = p.name
+  document.title = projects.displayName + ' — Cleave'
+  input('name').value = projects.displayName
   input('notes').value = p.notes
   button('undo').disabled = !before.length
   button('redo').disabled = !after.length
@@ -194,10 +202,10 @@ function render() {
   $('duration').textContent = clock(T.length(p))
   $('empty').hidden = has
   canvas.hidden = !has
-  $('empty').querySelector('h1')!.textContent = p.assets.length ? 'Agregá un clip' : 'Empezá tu montaje'
+  $('empty').querySelector('h1')!.textContent = p.assets.length ? tr('addClip') : tr('welcome')
   $('empty').querySelector('p')!.textContent = p.assets.length
-    ? 'Arrastrá un medio a la línea de tiempo o hacé doble clic.'
-    : projects.draft ? 'Editá y exportá sin guardar. Ctrl + S crea un proyecto.' : 'El primer archivo se agrega a la línea de tiempo.'
+    ? tr('placeClip')
+    : projects.draft ? tr('quickHint') : tr('firstFile')
   $('start').hidden = !!p.assets.length
   $('spec').textContent = T.dimensions(p).join(' × ') + '  ·  ' + videoRate(T.fps(p))
   $('ratio').querySelector('span')!.textContent = ratioLabel(p.ratio)
@@ -218,8 +226,8 @@ function mediaTab(media: boolean) {
 function updateFoot() {
   const n = p.assets.length
   $('foot').textContent = n
-    ? n + (n === 1 ? ' archivo' : ' archivos') + ' · ' + bytes(p.assets.reduce((v, a) => v + a.bytes, 0))
-    : 'MP4, MOV, MKV, imágenes y audio'
+    ? n + ' ' + (n === 1 ? tr('file') : tr('files')) + ' · ' + bytes(p.assets.reduce((v, a) => v + a.bytes, 0))
+    : tr('formats')
 }
 function renderMedia() {
   const key = p.id + p.assets.map((a) => a.id).join(',')
@@ -228,7 +236,7 @@ function renderMedia() {
   updateFoot()
   $('assets').innerHTML = p.assets.length
     ? ''
-    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Arrastrá videos, imágenes o audio desde el Explorador.</small></div>`
+    : `<div class="no-media">${icon('Files')}<b>${tr('emptyLibrary')}</b><small>${tr('dragHint')}</small></div>`
   for (const a of p.assets) {
     const card = document.createElement('article')
     card.className = 'asset'
@@ -250,7 +258,7 @@ function renderMedia() {
       '\n' +
       (a.kind === 'video' ? videoRate(a.fps) + ' · ' + (a.bitrate / 1e6).toFixed(1) + ' Mb/s · ' : '') +
       bytes(a.bytes) +
-      '\nArrastrá a una pista o hacé doble clic para agregar al final'
+      '\n' + tr('addHint')
     card.ondblclick = (e) => {
       if (!(e.target as Element).closest('button')) add(a, T.length(p))
     }
@@ -263,8 +271,8 @@ function renderMedia() {
       .join(' · ')
     card.innerHTML = `<div class="thumb">${a.kind === 'audio' ? icon('Music2') : `<img draggable="false" loading="lazy" alt="" src="thumb/${a.id}">`}</div>
       <div class="meta"><b class="ellipsis">${html(a.name)}</b><small>${html(details)}</small>
-      <div><button class="here" title="Insertar en el cabezal">${icon('PlusCircle')} Insertar</button>
-      <button class="append" title="Agregar al final">${icon('ArrowRightToLine')} Al final</button></div></div>`
+      <div><button class="here" title="${tr('insertHere')}">${icon('PlusCircle')} ${tr('insert')}</button>
+      <button class="append" title="${tr('append')}">${icon('ArrowRightToLine')} ${tr('atEnd')}</button></div></div>`
     card.querySelector<HTMLButtonElement>('.here')!.onclick = () => add(a, T.frame(p, time))
     card.querySelector<HTMLButtonElement>('.append')!.onclick = () => add(a, T.length(p))
     savePngButton(a, card.querySelector<HTMLElement>('.meta')!)
@@ -275,18 +283,18 @@ function removeMedia(a: Asset) {
   preview.pause()
   const clips = p.clips.filter((c) => c.asset === a.id)
   if (clips.some((c) => T.track(p, c).locked))
-    return notify('Desbloqueá las pistas que usan este archivo antes de quitarlo.')
+    return notify(tr('unlockMedia'))
   const remove = () => {
     dialog.close()
     edit(() => T.removeAsset(p, a.id))
     if (!p.assets.includes(a)) {
       seek(Math.min(time, T.length(p)))
-      notify('Medio quitado. Ctrl + Z para deshacer.')
+      notify(tr('removedMedia'))
     }
   }
   if (!clips.length) return remove()
-  const target = clips.length === 1 ? 'el clip que lo usa' : `los ${clips.length} clips que lo usan`
-  confirmAction('Quitar de Medios', `Se quitará “${a.name}” de la biblioteca junto con ${target}. El archivo original seguirá en el disco.`, 'Quitar de Medios', remove)
+  const target = clips.length === 1 ? tr('usesFile') : tr('useFile', clips.length)
+  confirmAction(tr('removeMedia'), tr('confirmRemoval', a.name, target), tr('removeMedia'), remove)
 }
 function mediaAction(key: string, a?: Asset) {
   if (key === 'import') return button('import').click()
@@ -324,11 +332,11 @@ async function capture() {
     await projects.ready()
     if (origin !== p.id) return
     const asset = await extractFrame(p, selected, time)
-    if (p.id !== origin) return notify('El fotograma se guardó en ' + asset.path)
+    if (p.id !== origin) return notify(tr('frameSaved') + asset.path)
     edit(() => p.assets.push(asset))
     mediaTab(true)
     $('assets').lastElementChild?.scrollIntoView({ block: 'nearest' })
-    notify(`Fotograma de ${asset.width} × ${asset.height} agregado a Medios. Usá Guardar PNG para copiarlo.`)
+    notify(tr('frameAdded', asset.width, asset.height))
   } catch (e) {
     notify(e)
   } finally {
@@ -362,7 +370,7 @@ function includeMedia(assets: Asset[], paste: boolean, start: number) {
     seek(first)
     inspector.show('clip')
   }
-  if (paste && selected === inserted) notify('Pegado en Medios y en la línea de tiempo')
+  if (paste && selected === inserted) notify(tr('pasted'))
 }
 
 function addToLibrary(assets: Asset[]) {
@@ -374,10 +382,10 @@ function addToLibrary(assets: Asset[]) {
     return true
   })
   mediaTab(true)
-  if (!added.length) return 'Los archivos ya están en Medios.'
+  if (!added.length) return tr('alreadyAdded')
   edit(() => p.assets.push(...added))
   $('assets').lastElementChild?.scrollIntoView({ block: 'nearest' })
-  return added.length === 1 ? '1 archivo agregado a Medios.' : `${added.length} archivos agregados a Medios.`
+  return added.length === 1 ? tr('oneAdded') : tr('manyAdded', added.length)
 }
 
 async function ingest(get?: () => Promise<Batch>, libraryOnly = false) {
@@ -386,19 +394,19 @@ async function ingest(get?: () => Promise<Batch>, libraryOnly = false) {
   const origin = p.id,
     start = T.frame(p, time)
   button('import').disabled = button('start').disabled = true
-  $('foot').textContent = get && !libraryOnly ? 'Pegando archivos…' : 'Leyendo metadatos…'
+  $('foot').textContent = get && !libraryOnly ? tr('pasting') : tr('metadata')
   try {
     await projects.ready()
     if (origin !== p.id) return
     const { assets, errors } = get ? await get() : await api<Batch>('import')
-    if (origin !== p.id) return notify('Cambiaste de proyecto antes de terminar la importación.')
+    if (origin !== p.id) return notify(tr('changedProject'))
     const messages: string[] = []
     if (assets.length) {
       if (libraryOnly) messages.push(addToLibrary(assets))
       else includeMedia(assets, !!get, start)
     }
     messages.push(...errors.slice(0, 3))
-    if (errors.length > 3) messages.push(`Y ${errors.length - 3} errores más.`)
+    if (errors.length > 3) messages.push(tr('moreErrors', errors.length - 3))
     if (messages.length) notify(messages.join('\n'))
   } finally {
     button('import').disabled = button('start').disabled = false
@@ -444,15 +452,15 @@ function action(key: string) {
       true,
     )
   const c = clip()
-  if (!c) return notify('Seleccioná un clip de la línea de tiempo')
+  if (!c) return notify(tr('selectClip'))
   preview.pause()
   if (key === 'crop') {
     const asset = p.assets.find((a) => a.id === c.asset)
     const frame = preview.sourceFrame(c.id)
-    if (!frame || !asset) return notify('Ubicá el cabezal en este clip y esperá a que aparezca la imagen.')
+    if (!frame || !asset) return notify(tr('waitImage'))
     return cropEditor(asset, c, frame, (crop, ratio) =>
       edit(() => {
-        if (ratio && (ratio < 0.125 || ratio > 8)) throw Error('Proporción fuera del rango 1:8 a 8:1')
+        if (ratio && (ratio < 0.125 || ratio > 8)) throw Error(tr('invalidRatio'))
         c.crop = crop
         if (ratio) {
           p.ratio = ratio
@@ -489,25 +497,25 @@ function action(key: string) {
 
 function help() {
   const tips = [
-    ['Espacio', 'Reproducir o pausar'],
-    ['←  →', 'Avanzar o retroceder un fotograma'],
-    ['S  /  Mayús + S', 'Dividir el grupo o solo esta pista'],
-    ['U', 'Desvincular video y audio'],
-    ['J', 'Unir desde el corte izquierdo y cerrar el hueco'],
-    ['T  /  M', 'Insertar título o alternar marcador'],
-    ['F', 'Extraer fotograma original a Medios'],
-    ['Ctrl + V', 'Pegar imágenes, videos o audio'],
-    ['Supr', 'Eliminar la selección y sus vínculos'],
-    ['Ctrl + Z  /  Y', 'Deshacer o rehacer'],
-    ['Ctrl + I  /  S', 'Importar o guardar'],
-    ['Ctrl + W', 'Cerrar proyecto o edición rápida'],
-    ['Ctrl + rueda', 'Ampliar la línea de tiempo'],
-    ['Alt + arrastrar', 'Mover sin imán'],
+    [tr('space'), tr('playPause')],
+    ['←  →', tr('step')],
+    [tr('splitKeys'), tr('splitShortcut')],
+    ['U', tr('unlinkShortcut')],
+    ['J', tr('joinShortcut')],
+    ['T  /  M', tr('titleShortcut')],
+    ['F', tr('extractShortcut')],
+    ['Ctrl + V', tr('pasteShortcut')],
+    [tr('del'), tr('removeShortcut')],
+    ['Ctrl + Z  /  Y', tr('undoShortcut')],
+    ['Ctrl + I  /  S', tr('saveShortcut')],
+    ['Ctrl + W', tr('closeShortcut')],
+    [tr('zoomKeys'), tr('zoomShortcut')],
+    [tr('moveKeys'), tr('moveShortcut')],
   ]
   modal(
-    'Atajos de edición',
+    tr('shortcuts'),
     tips.map(([k, v]) => `<div class="tip"><span>${v}</span><kbd>${k}</kbd></div>`).join('') +
-      '<p>En la vista previa, usá los bordes para cambiar un eje y las esquinas para conservar la proporción. Mayús libera la proporción de video e imágenes. Elegí Recortar para ajustar el encuadre. Doble clic en el título para escribir. Clic derecho para más acciones.</p>',
+      `<p>${tr('editHelp')}</p>`,
   )
 }
 function keyboard(e: KeyboardEvent) {
@@ -560,7 +568,7 @@ function keyboard(e: KeyboardEvent) {
 
 function canNavigate() {
   if (!capturing && !button('import').disabled) return true
-  notify('Esperá a que termine de agregarse el medio.')
+  notify(tr('waitMedia'))
   return false
 }
 function saveProject() {
@@ -599,7 +607,7 @@ function controls() {
   input('name').onchange = () => {
     const name = input('name').value.trim() || p.name
     if (projects.draft || name === p.name) {
-      input('name').value = p.name
+      input('name').value = projects.displayName
       return
     }
     edit(() => (p.name = name))
@@ -683,7 +691,7 @@ function controls() {
     }
   }
   if (!native) window.setInterval(
-    () => api('ping').catch(() => notify('Sin conexión con Cleave. Volvé a abrir la aplicación.')),
+    () => api('ping').catch(() => notify(tr('connectionLost'))),
     20000,
   )
 }

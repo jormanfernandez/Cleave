@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { switchLanguage } from './language.mjs'
 import { DRAFT_ID, insert, project, uid } from '../web/timeline.mjs'
 
 // Serve the actual UI entirely in memory and control when each simulated disk request completes.
@@ -75,6 +76,12 @@ try {
   await page.click('#saveAs .primary')
   await saved()
   assert.equal((await saves())[0].notes, 'Antes de la apertura')
+  await switchLanguage(page, 'en')
+  assert.equal(await page.inputValue('#name'), 'Sin título')
+  assert.equal(await page.textContent('#saved'), 'Saved')
+  assert.equal(await page.isDisabled('#saveProject'), true)
+  assert.equal((await saves()).length, 1)
+  await switchLanguage(page, 'es')
   assert.notEqual((await saves())[0].id, original.id)
   assert.notEqual((await saves())[0].id, DRAFT_ID)
 
@@ -89,7 +96,9 @@ try {
       await mark.decode()
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect()
       return mark.naturalWidth > 0 && rect('#export').right <= rect('.app-mark').left &&
-        rect('.app-mark').right <= innerWidth && rect('#name').right <= rect('#undo').left
+        rect('.app-mark').right <= innerWidth && rect('#closeProject').right <= rect('#undo').left &&
+        rect('#redo').right <= rect('#language').left && rect('#language').right <= rect('#help').left &&
+        rect('#projects').right <= rect('#name').left
     })
     assert(fits, 'La marca debe quedar visible sin tapar controles a ' + width + ' px')
   }

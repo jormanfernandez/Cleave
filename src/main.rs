@@ -3,6 +3,7 @@ mod clipboard;
 #[cfg(windows)]
 mod dialogs;
 mod ingest;
+mod locale;
 mod media;
 mod model;
 mod render;
@@ -132,10 +133,15 @@ fn route(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Result<Reply> {
         "Método inválido"
     );
     let (mime, data): (&str, &[u8]) = match path {
-        "" => (
-            "text/html; charset=utf-8",
-            include_bytes!("../web/index.html"),
-        ),
+        "" => {
+            let page = include_str!("../web/index.html");
+            let lang = studio.language().pick("es-VE", "en-US");
+            return Ok(bytes(
+                200,
+                "text/html; charset=utf-8",
+                page.replacen("es-VE", lang, 1).into_bytes(),
+            ));
+        }
         "app.js" => ("application/javascript", include_bytes!("../dist/app.js")),
         "style.css" => ("text/css", include_bytes!("../web/style.css")),
         "cleave.ico" => ("image/x-icon", include_bytes!("../web/cleave.ico")),
@@ -196,7 +202,7 @@ fn serve(
                 let _ = req.respond(bytes(
                     503,
                     "application/json",
-                    br#"{"error":"Cleave ocupado. Reintenta en un momento."}"#.to_vec(),
+                    serde_json::json!({"error":studio.language().message("Cleave ocupado. Reintenta en un momento.")}).to_string().into_bytes(),
                 ));
                 continue;
             }
@@ -217,7 +223,7 @@ fn serve(
 }
 fn route_request(req: &mut Request, path: &str, studio: &Arc<Studio>) -> Reply {
     route(req, path, studio).unwrap_or_else(|e| {
-        let data = serde_json::json!({"error":format!("{e:#}")});
+        let data = serde_json::json!({"error":studio.language().error(&e)});
         bytes(400, "application/json", data.to_string().into_bytes())
     })
 }
@@ -249,6 +255,14 @@ fn launch(url: &str, home: &Path) -> Result<()> {
     taskbar::attach(_window.id(), url);
     Ok(())
 }
+fn home() -> Result<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = env::var_os("CLEAVE_TEST_HOME") {
+        return Ok(dir.into());
+    }
+    Ok(PathBuf::from(env::var_os("LOCALAPPDATA").context("Falta LOCALAPPDATA")?).join("Cleave"))
+}
+
 fn run() -> Result<()> {
     let dir = env::current_exe()?.parent().unwrap().to_path_buf();
     let bin = [
@@ -259,12 +273,7 @@ fn run() -> Result<()> {
     .into_iter()
     .find(|d| d.join("ffmpeg.exe").is_file() && d.join("ffprobe.exe").is_file())
     .context("Faltan bin/ffmpeg.exe y bin/ffprobe.exe")?;
-    let home =
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("Falta LOCALAPPDATA")?).join("Cleave");
-    #[cfg(debug_assertions)]
-    let home = env::var_os("CLEAVE_TEST_HOME")
-        .map(PathBuf::from)
-        .unwrap_or(home);
+    let home = home()?;
     fs::create_dir_all(&home)?;
     storage::panic_hook(home.clone());
     let studio = Arc::new(Studio::new(bin, home.join("Proyectos"))?);
@@ -294,7 +303,12 @@ fn main() {
         #[cfg(windows)]
         rfd::MessageDialog::new()
             .set_title("Cleave")
-            .set_description(format!("{e:#}"))
+            .set_description(
+                home()
+                    .map(|dir| locale::Language::load(&dir))
+                    .unwrap_or_else(|_| locale::Language::initial())
+                    .error(&e),
+            )
             .set_level(rfd::MessageLevel::Error)
             .show();
     }

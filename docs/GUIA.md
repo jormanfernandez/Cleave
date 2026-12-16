@@ -2,6 +2,12 @@
 
 [Inicio y atajos](../README.md) · [Decisiones técnicas](DECISIONES.md) · [Prueba de estabilidad con AV1 4K60](ESTABILIDAD-0.3.md)
 
+## Idioma
+
+En la barra superior, junto al botón de atajos, selecciona el globo **ES / EN** y elige **Español (Latinoamérica)** o **English**. El cambio es inmediato. Se mantienen los nombres, títulos y notas que hayas escrito. Los controles propios de Windows siguen el idioma del sistema.
+
+Cleave guarda la preferencia en `%LOCALAPPDATA%\Cleave\language.txt` solo al cambiar de idioma. Si no hay una preferencia válida, usa el idioma inicial del ejecutable.
+
 ## Primer montaje
 
 1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Siempre empezás con **Sin título** en blanco. Si querés retomar un montaje, abrilo desde **Proyectos**.
@@ -77,7 +83,7 @@ Cleave puede copiar el flujo de video sin recodificar con un MP4 SDR completo, s
 
 ### Con doble clic
 
-Descomprimí el ZIP del repositorio en una carpeta de Windows x64 donde puedas escribir. Cerrá Cleave y abrí [`Compilar.cmd`](../Compilar.cmd). Dejá la ventana abierta hasta que termine. Para ejecutar el editor conservá `Cleave.exe` y la carpeta `bin` juntos.
+Descomprime el ZIP del repositorio en una carpeta de Windows x64 donde puedas escribir. Cierra Cleave y abre [`Compilar.cmd`](../Compilar.cmd). Elige **1** para español latino o **2** para inglés. Después de 15 segundos se selecciona español. Deja la ventana abierta hasta que termine. Para ejecutar el editor conserva `Cleave.exe` y la carpeta `bin` juntos.
 
 Este modo descarga las herramientas en una carpeta temporal de `.local`, verifica los archivos descargados y borra esa carpeta al finalizar. Necesita Internet cada vez que compilás. Para hacer cambios frecuentes, la opción manual permite reutilizar las herramientas y ejecutar las pruebas.
 
@@ -86,8 +92,10 @@ Este modo descarga las herramientas en una carpeta temporal de `.local`, verific
 Usá PowerShell en Windows x64, Node 24 y pnpm 11. Cerrá la aplicación antes de reemplazar el ejecutable.
 
 ```powershell
-.\scripts\Build.ps1 -LocalRust -Test -Shortcut
+.\scripts\Build.ps1 -LocalRust -Test -Shortcut -Language es
 ```
+
+El parámetro `-Language` (o `-Lang`) acepta `es` y `en`. Si lo omites, el idioma inicial es español. Para compilar sin interacción con las herramientas temporales, usa `.\Compilar.cmd --sin-pausa en` o `.\Compilar.cmd --sin-pausa es`.
 
 El script descarga las herramientas necesarias con verificación SHA-256, usa Rust GNU local en `.local`, prepara los binarios multimedia en `bin` y genera `Cleave.exe` en la raíz. Si ya disponés de Rust con su linker podés omitir `-LocalRust`. `-Shortcut` crea el acceso directo en el escritorio. `-PrepareOnly` prepara las dependencias y `-NoInstall` permite compilar sin reemplazar el ejecutable en uso. `-Test` incluye pruebas de edición, render y un recorrido en Edge con material sintético. Para el recorrido con material propio, indicá la ruta de un MP4 audiovisual 16:9 de al menos siete segundos en la variable de entorno `CLEAVE_SAMPLE`.
 

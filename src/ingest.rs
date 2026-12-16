@@ -86,7 +86,13 @@ pub fn upload(
     persist(bin, temp, name)
 }
 
-pub fn frame(bin: &Path, dir: &Path, source: &Asset, time: f64) -> Result<Asset> {
+pub fn frame(
+    bin: &Path,
+    dir: &Path,
+    source: &Asset,
+    time: f64,
+    lang: crate::locale::Language,
+) -> Result<Asset> {
     let temp = temporary(dir, "png")?;
     media::write_frame(bin, source, time, temp.as_file())?;
     let ms = (time * 1000.).round() as u64;
@@ -95,7 +101,8 @@ pub fn frame(bin: &Path, dir: &Path, source: &Asset, time: f64) -> Result<Asset>
         .unwrap_or_default()
         .to_string_lossy();
     let name = format!(
-        "Fotograma - {:.80} - {:02}-{:02}-{:02}.{:03}.png",
+        "{} - {:.80} - {:02}-{:02}-{:02}.{:03}.png",
+        lang.pick("Fotograma", "Frame"),
         stem,
         ms / 3_600_000,
         ms / 60_000 % 60,
@@ -206,13 +213,13 @@ mod tests {
         assert_eq!(studio.asset(&video.id)?.name, "Vídeo.MP4");
         assert!(stored_png(&media, &video).is_err());
         for invalid in [-1., 1., f64::NAN] {
-            assert!(frame(bin, &media, &video, invalid).is_err());
+            assert!(frame(bin, &media, &video, invalid, studio.language()).is_err());
         }
         assert!(studio.upload("foto.png", 4, &mut &b"junk"[..]).is_err());
         assert_eq!(fs::read_dir(&media)?.count(), 1);
 
         for (time, n) in [(0.249, 0), (0.250, 1), (0.999, 3)] {
-            let image = frame(bin, &media, &video, time)?;
+            let image = frame(bin, &media, &video, time, studio.language())?;
             assert_eq!((image.width, image.height), (160, 90));
             let mut png = Vec::new();
             stored_png(&media, &image)?.read_to_end(&mut png)?;
@@ -230,7 +237,7 @@ mod tests {
             assert_eq!(pasted.kind, "image");
             assert_ne!(image.path, pasted.path);
             assert_eq!(fs::read(pasted.path)?, png);
-            assert!(frame(bin, &media, &image, 0.).is_err());
+            assert!(frame(bin, &media, &image, 0., studio.language()).is_err());
         }
         Ok(())
     }

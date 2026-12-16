@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import {
   ArrowRightToLine,
   FolderOpen,
@@ -44,18 +45,18 @@ export interface QuickHost {
   notify: (s: string) => void
 }
 
-const colors = [
+const colors = () => [
   ['none', 'Natural'],
-  ['mono', 'Blanco y negro'],
-  ['warm', 'Cálido'],
-  ['cool', 'Frío'],
-  ['vivid', 'Vívido'],
+  ['mono', tr('mono')],
+  ['warm', tr('warm')],
+  ['cool', tr('cool')],
+  ['vivid', tr('vivid')],
 ] as const
-const blurs = [
-  [0, 'Sin desenfoque'],
-  [3, 'Suave'],
-  [8, 'Medio'],
-  [15, 'Intenso'],
+const blurs = () => [
+  [0, tr('noBlur')],
+  [3, tr('soft')],
+  [8, tr('medium')],
+  [15, tr('strong')],
 ] as const
 const separator = '<hr role="separator">'
 function svg(icon: typeof Check) {
@@ -76,20 +77,20 @@ function choice(key: string, name: string, checked: boolean) {
 }
 
 function effects(c: Clip) {
-  const color = colors.map(([v, name]) => choice('filter-' + v, name, v === c.filter))
-  const blur = blurs.map(([v, name]) => choice('blur-' + v, name, v === c.blur))
+  const color = colors().map(([v, name]) => choice('filter-' + v, name, v === c.filter))
+  const blur = blurs().map(([v, name]) => choice('blur-' + v, name, v === c.blur))
   return (
-    item('back', ArrowLeft, 'Volver') +
+    item('back', ArrowLeft, tr('back')) +
     `<div role="group" aria-label="Color"><small>Color</small>${color.join('')}</div>
-    <div role="group" aria-label="Desenfoque"><small>Desenfoque · ${html(c.blur)}</small>${blur.join('')}</div>` +
+    <div role="group" aria-label="${tr('blur')}"><small>${tr('blur')} · ${html(c.blur)}</small>${blur.join('')}</div>` +
     separator +
-    item('clear-filters', Eraser, 'Quitar todos los filtros', c.filter !== 'none' || c.blur > 0)
+    item('clear-filters', Eraser, tr('clearFilters'), c.filter !== 'none' || c.blur > 0)
   )
 }
 
 function applyEffect(host: QuickHost, c: Clip, key: string) {
-  const color = colors.find(([v]) => key === 'filter-' + v)
-  const blur = blurs.find(([v]) => key === 'blur-' + v)
+  const color = colors().find(([v]) => key === 'filter-' + v)
+  const blur = blurs().find(([v]) => key === 'blur-' + v)
   const filter = color ? color[0] : blur ? c.filter : 'none'
   const amount = blur ? blur[0] : color ? c.blur : 0
   if (filter === c.filter && amount === c.blur) return
@@ -102,8 +103,8 @@ function applyEffect(host: QuickHost, c: Clip, key: string) {
   const edited = host.project().clips.find((v) => v.id === c.id)
   if (edited?.filter !== filter || edited.blur !== amount) return
   if (color) host.notify('Color · ' + color[1])
-  else if (blur) host.notify(amount ? 'Desenfoque · ' + blur[1].toLowerCase() : blur[1])
-  else host.notify('Se quitaron los filtros')
+  else if (blur) host.notify(amount ? tr('blur') + ' · ' + blur[1].toLowerCase() : blur[1])
+  else host.notify(tr('filtersCleared'))
 }
 
 function visualItems(p: Project, c: Clip, track: Track) {
@@ -112,16 +113,16 @@ function visualItems(p: Project, c: Clip, track: Track) {
   const editable = !track.locked
   const visible = editable && !track.muted
   let rows = video
-    ? item('quick-crop', Crop, 'Recortar en la vista', visible)
-    : item('edit-text', PenLine, 'Editar texto', visible)
-  rows += item('resize', Move, 'Mover y redimensionar', visible)
+    ? item('quick-crop', Crop, tr('cropInPreview'), visible)
+    : item('edit-text', PenLine, tr('editText'), visible)
+  rows += item('resize', Move, tr('moveResize'), visible)
   if (video) {
-    rows += item('crop', Scan, 'Editar encuadre…', visible)
-    rows += item('filters', Palette, 'Filtros y desenfoque', editable)
+    rows += item('crop', Scan, tr('framing'), visible)
+    rows += item('filters', Palette, tr('filters'), editable)
     if (p.assets.find((a) => a.id === c.asset)?.kind === 'video')
-      rows += item('frame', Camera, 'Extraer fotograma', !track.muted, 'F')
+      rows += item('frame', Camera, tr('extract'), !track.muted, 'F')
   }
-  const reset = video ? 'Restablecer encuadre' : 'Restablecer posición y escala'
+  const reset = video ? tr('resetFraming') : tr('resetPosition')
   return rows + item('reset-visual', RotateCcw, reset, editable) + separator
 }
 
@@ -140,8 +141,8 @@ function actions(p: Project, c: Clip | undefined, time: number) {
   const pos = T.frame(p, time)
   const marked = p.markers.some((t) => Math.abs(t - pos) < 0.5 / T.fps(p))
   const insert =
-    item('text', Type, 'Insertar título', true, 'T') +
-    item('marker', Bookmark, marked ? 'Quitar marcador' : 'Agregar marcador', true, 'M')
+    item('text', Type, tr('insertTitle'), true, 'T') +
+    item('marker', Bookmark, marked ? tr('removeMarker') : tr('addMarker'), true, 'M')
   if (!c) return insert
   const track = T.track(p, c)
   const group = T.linked(p, c)
@@ -152,7 +153,7 @@ function actions(p: Project, c: Clip | undefined, time: number) {
   rows += item(
     'split',
     Scissors,
-    linked ? 'Dividir grupo' : 'Dividir clip',
+    linked ? tr('splitGroup') : tr('splitClip'),
     unlocked && group.every(inside),
     'S',
   )
@@ -160,18 +161,18 @@ function actions(p: Project, c: Clip | undefined, time: number) {
     rows += item(
       'single',
       SquareSplitHorizontal,
-      'Dividir solo esta pista',
+      tr('splitOnly'),
       !track.locked && inside(c),
-      'Mayús + S',
+      tr('shiftS'),
     )
-  rows += item('join', UnfoldHorizontal, 'Unir con el siguiente', unlocked && canJoin(p, c), 'J')
-  if (c.group) rows += item('unlink', Unlink, 'Desvincular pistas', unlocked, 'U')
+  rows += item('join', UnfoldHorizontal, tr('joinNext'), unlocked && canJoin(p, c), 'J')
+  if (c.group) rows += item('unlink', Unlink, tr('unlink'), unlocked, 'U')
   return (
     rows +
     separator +
     insert +
     separator +
-    item('delete', Trash2, linked ? 'Eliminar grupo' : 'Eliminar clip', unlocked, 'Supr')
+    item('delete', Trash2, linked ? tr('deleteGroup') : tr('deleteClip'), unlocked, tr('del'))
   )
 }
 
@@ -185,28 +186,28 @@ function stageClip(host: QuickHost, e: MouseEvent) {
 function heading(p: Project, c: Clip | undefined, time: number) {
   const t = c && T.track(p, c)
   const state = t?.locked
-    ? ' · Bloqueada'
+    ? tr('locked')
     : t?.muted
       ? t.kind === 'audio'
-        ? ' · Silenciada'
-        : ' · Oculta'
+        ? tr('muted')
+        : tr('hidden')
       : ''
-  const name = t ? t.name : 'Insertar'
+  const name = t ? T.trackName(t) : tr('insert')
   return `<div class="quick-heading"><b>${html(name)}</b>${state}<time>${clock(time)}</time></div>`
 }
 
 function mediaItems(p: Project, asset?: Asset) {
-  if (!asset) return item('import', PlusCircle, 'Importar archivos…', true, 'Ctrl + I')
+  if (!asset) return item('import', PlusCircle, tr('importMore'), true, 'Ctrl + I')
   const used = p.clips.some((c) => c.asset === asset.id)
   return (
     `<div class="quick-heading"><b>${html(asset.name)}</b></div>` +
-    item('insert', PlusCircle, 'Insertar en el cabezal') +
-    item('append', ArrowRightToLine, 'Agregar al final') +
-    item('new-track', ListPlus, 'Insertar en pista nueva') +
-    item('locate', LocateFixed, 'Ir al primer clip', used) +
+    item('insert', PlusCircle, tr('insertHere')) +
+    item('append', ArrowRightToLine, tr('append')) +
+    item('new-track', ListPlus, tr('newTrackInsert')) +
+    item('locate', LocateFixed, tr('firstClip'), used) +
     separator +
-    item('media-folder', FolderOpen, 'Mostrar en carpeta') +
-    item('remove-media', Trash2, 'Quitar de Medios' + (used ? '…' : ''), true, 'Supr')
+    item('media-folder', FolderOpen, tr('showFolder')) +
+    item('remove-media', Trash2, tr('removeMedia') + (used ? '…' : ''), true, tr('del'))
   )
 }
 
@@ -238,12 +239,10 @@ function selectTarget(host: QuickHost, e: MouseEvent, lane: Element | null, clip
 export function bindQuickMenu(host: QuickHost) {
   const stage = document.getElementById('stage')!
   stage.tabIndex = 0
-  stage.setAttribute('aria-label', 'Vista previa')
   stage.setAttribute('aria-haspopup', 'menu')
   const menu = document.createElement('div')
   menu.id = 'quickMenu'
   menu.setAttribute('role', 'menu')
-  menu.setAttribute('aria-label', 'Acciones rápidas')
   const scroll = document.querySelector('.tr-scroll')
   let left = 0,
     top = 0
@@ -287,6 +286,7 @@ export function bindQuickMenu(host: QuickHost) {
     const main = library ? mediaItems(p, asset ?? undefined) : actions(p, c, host.time())
     let filtering = false
     function show(filters: boolean, focus = '') {
+      menu.setAttribute('aria-label', tr('quickActions'))
       filtering = filters
       menu.innerHTML = title + (filters && c ? effects(c) : main)
       menu.scrollTop = 0

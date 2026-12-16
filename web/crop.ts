@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Asset, Clip } from './types'
 import { clamp } from './timeline.mjs'
 import { $, dialog, formats, input, modal } from './common'
@@ -9,13 +10,13 @@ export function cropEditor(
   apply: (crop: number[], ratio: number) => void,
 ) {
   modal(
-    'Recortar imagen',
+    tr('cropImage'),
     `<div id="cropOptions">${formats.map(([label, r]) => `<button data-ratio="${r}">${label}</button>`).join('')}</div>
     <div class="cropZone"><canvas id="cropImage"></canvas><div id="cropRect">
     ${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((d) => `<i data-h="${d}" style="cursor:${d}-resize"></i>`).join('')}</div></div>
-    <div class="line"><small>Arrastrá los bordes para recortar o el centro para mover.</small><b id="measure"></b></div>
-    <div class="actions"><label><input type="checkbox" id="match"> Usar esta proporción en todo el proyecto</label>
-    <span class="grow"></span><button id="cancelCrop">Cancelar</button><button class="primary" id="applyCrop">Aplicar</button></div>`,
+    <div class="line"><small>${tr('cropImageHint')}</small><b id="measure"></b></div>
+    <div class="actions"><label><input type="checkbox" id="match"> ${tr('matchRatio')}</label>
+    <span class="grow"></span><button id="cancelCrop">${tr('cancel')}</button><button class="primary" id="applyCrop">${tr('apply')}</button></div>`,
   )
   const canvas = $<HTMLCanvasElement>('cropImage')
   const box = $('cropRect')

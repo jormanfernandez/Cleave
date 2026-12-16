@@ -1,3 +1,4 @@
+import { tr } from './i18n.mjs'
 import type { Asset, Project } from './types'
 import { $, api, dialog, notify } from './common'
 import { native, stageDrop } from './desktop'
@@ -12,7 +13,7 @@ async function upload(file: File) {
     headers: { 'Content-Type': 'application/octet-stream', 'X-Cleave-Name': encodeURIComponent(file.name) },
   })
   const result = await response.json()
-  if (!response.ok) throw Error(result.error || 'No se pudo pegar el archivo')
+  if (!response.ok) throw Error(result.error || tr('pasteFailed'))
   return result as Asset
 }
 
@@ -36,8 +37,8 @@ async function uploadBatch(files: File[]): Promise<Batch> {
 }
 
 async function fromExplorer(files: File[]): Promise<Batch> {
-  if (!files.length) throw Error('Soltá archivos de video, imagen o audio. Las carpetas no se importan.')
-  if (files.length > 4096) throw Error('Soltá hasta 4096 archivos por vez.')
+  if (!files.length) throw Error(tr('dropFiles'))
+  if (files.length > 4096) throw Error(tr('tooManyFiles'))
   if (native?.postMessageWithAdditionalObjects) {
     const token = await stageDrop(native, files)
     return api<Batch>('drop', token)
@@ -47,7 +48,7 @@ async function fromExplorer(files: File[]): Promise<Batch> {
   const allowed = files.filter((f) => f.size && extensions.has(f.name.split('.').pop()!.toLowerCase()))
   const result = await uploadBatch(allowed)
   if (allowed.length !== files.length)
-    result.errors.push('Se omitieron archivos vacíos o de formatos no admitidos.')
+    result.errors.push(tr('skipped'))
   return result
 }
 
@@ -104,7 +105,7 @@ export async function extractFrame(p: Project, selected: string, time: number) {
     p.assets.some((a) => a.id === c.asset && a.kind === 'video'),
   )
   const c = videos.find((c) => c.id === selected) ?? videos[0]
-  if (!c) throw Error('Ubicá el cabezal sobre un video visible para extraer un fotograma.')
+  if (!c) throw Error(tr('frameHint'))
   const source = p.assets.find((a) => a.id === c.asset)!
   const position = c.offset + visualTime(p, time) - c.start
   const next = Math.min(position, source.duration - 0.5 / (source.fps || 30))
@@ -115,13 +116,13 @@ export function savePngButton(a: Asset, el: HTMLElement) {
   if (a.kind !== 'image' || !a.path.endsWith(a.id + '.png')) return
   const button = document.createElement('button')
   button.className = 'save-png'
-  button.textContent = 'Guardar PNG…'
-  button.title = 'Guardar una copia en otra carpeta'
+  button.textContent = tr('savePng')
+  button.title = tr('saveCopy')
   button.onclick = async () => {
     button.disabled = true
     try {
       const path = await api<string | null>('save-frame', { id: a.id })
-      if (path) notify('PNG guardado en ' + path)
+      if (path) notify(tr('pngSaved') + path)
     } catch (e) {
       notify(e)
     } finally {

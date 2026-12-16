@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es-AR">
+<html lang="es-VE">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -15,33 +15,40 @@
     <header class="top">
       <div class="brand">Cleave</div>
       <span class="divider"></span>
-      <button id="projects" title="Administrar proyectos y empezar una edición rápida">
-        <i data-i="FolderOpen"></i>Proyectos<i data-i="ChevronDown"></i>
+      <button id="projects" data-title="projectsHint">
+        <i data-i="FolderOpen"></i><span data-label="projects"></span><i data-i="ChevronDown"></i>
       </button>
       <div class="name">
-        <input id="name" aria-label="Nombre del proyecto" maxlength="120" autocomplete="off" />
+        <input id="name" data-aria-label="projectName" maxlength="120" autocomplete="off" />
         <small id="saved" role="status"></small>
-        <button id="saveProject" title="Guardar proyecto (Ctrl + S)"><i data-i="Save"></i><span>Guardar</span></button>
-        <button id="closeProject" title="Cerrar proyecto (Ctrl + W)" hidden><i data-i="X"></i></button>
+        <button id="saveProject"><i data-i="Save"></i><span data-label="save"></span></button>
+        <button id="closeProject" data-title="closeProjectTip" hidden><i data-i="X"></i></button>
       </div>
       <div class="grow"></div>
-      <button id="undo" title="Deshacer (Ctrl + Z)"><i data-i="Undo2"></i></button>
-      <button id="redo" title="Rehacer (Ctrl + Y)"><i data-i="Redo2"></i></button>
-      <button id="help" title="Atajos y ayuda (?)"><i data-i="Keyboard"></i></button>
-      <button id="storage" title="Almacenamiento y limpieza de caché"><i data-i="HardDrive"></i></button>
+      <button id="undo" data-title="undo"><i data-i="Undo2"></i></button>
+      <button id="redo" data-title="redo"><i data-i="Redo2"></i></button>
+      <label class="language" title="Idioma / Language">
+        <i data-i="Globe"></i><span id="languageCode" aria-hidden="true"></span>
+        <select id="language" aria-label="Idioma / Language">
+          <option lang="es-VE" value="es">Español (Latinoamérica)</option>
+          <option lang="en" value="en">English</option>
+        </select>
+      </label>
+      <button id="help" data-title="help"><i data-i="Keyboard"></i></button>
+      <button id="storage" data-title="storage"><i data-i="HardDrive"></i></button>
       <span class="divider"></span>
-      <button class="primary" id="export"><i data-i="ArrowUpFromLine"></i>Exportar</button>
+      <button class="primary" id="export"><i data-i="ArrowUpFromLine"></i><span data-label="export"></span></button>
       <img class="app-mark" src="cleave.ico" width="36" height="36" alt="" draggable="false" />
     </header>
     <main>
       <aside class="panel library">
         <div class="tabs">
-          <button id="tabMedia" class="active"><i data-i="Files"></i>Medios</button
-          ><button id="tabNotes"><i data-i="NotebookPen"></i>Notas</button>
+          <button id="tabMedia" class="active"><i data-i="Files"></i><span data-label="media"></span></button
+          ><button id="tabNotes"><i data-i="NotebookPen"></i><span data-label="notes"></span></button>
         </div>
         <section id="media">
-          <button id="import" class="border" title="Importar archivos (Ctrl + I) o pegar con Ctrl + V">
-            <i data-i="Plus"></i>Importar archivos
+          <button id="import" class="border" data-title="importHint">
+            <i data-i="Plus"></i><span data-label="importFiles"></span>
           </button>
           <div id="assets"></div>
           <div class="foot" id="foot"></div>
@@ -49,29 +56,29 @@
         <section id="notesPane" hidden>
           <textarea
             id="notes"
-            placeholder="Anotá ideas, tiempos o cambios para este proyecto…"
-            aria-label="Notas del proyecto"
+            data-placeholder="notesPlaceholder"
+            data-aria-label="notesLabel"
           ></textarea
-          ><small id="notesHint">Se guardan al crear un proyecto</small>
+          ><small id="notesHint"></small>
         </section>
       </aside>
       <section class="panel monitor">
         <div class="monitor-bar">
-          <span class="eyebrow">Vista previa</span>
+          <span class="eyebrow" data-label="preview"></span>
           <div id="modes" hidden>
-            <button id="sizeMode" title="Cambiar tamaño · Esquinas proporcionales, Mayús para liberar">
-              <i data-i="Scaling"></i><span>Tamaño</span>
+            <button id="sizeMode" data-title="sizeHint">
+              <i data-i="Scaling"></i><span data-label="size"></span>
             </button>
-            <button id="cropMode" title="Recortar con los bordes o las esquinas">
-              <i data-i="Crop"></i><span>Recortar</span>
+            <button id="cropMode" data-title="cropHint">
+              <i data-i="Crop"></i><span data-label="crop"></span>
             </button>
           </div>
           <span class="grow"></span><span id="spec"></span>
-          <button id="takeFrame" title="Extraer fotograma original a Medios (F)">
+          <button id="takeFrame" data-title="frameTip">
             <i data-i="Camera"></i></button
-          ><button id="fullscreen" title="Pantalla completa"><i data-i="Maximize"></i></button>
+          ><button id="fullscreen" data-title="fullscreen"><i data-i="Maximize"></i></button>
         </div>
-        <div id="stage">
+        <div id="stage" data-aria-label="preview">
           <canvas id="screen" width="960" height="540"></canvas>
           <div id="selection" hidden></div>
           <div id="empty">
@@ -84,28 +91,28 @@
               <path stroke="#96513b" stroke-width="4" stroke-dasharray="6 4" d="M42 24h86M42 72h86" />
               <path fill="#ffefce" d="M77 34Q77 31 80 33L101 46Q104 48 101 50L80 63Q77 65 77 62Z" />
             </svg>
-            <h1>Empezá tu montaje</h1>
-            <p>El primer archivo se agrega a la línea de tiempo.</p>
-            <button id="start" class="primary"><i data-i="FolderPlus"></i>Elegir archivos</button>
+            <h1></h1>
+            <p></p>
+            <button id="start" class="primary"><i data-i="FolderPlus"></i><span data-label="chooseFiles"></span></button>
           </div>
         </div>
         <div class="transport">
           <div class="clock">
             <input
               id="position"
-              aria-label="Posición del cabezal"
-              title="Ir a un tiempo (hh:mm:ss.mmm)"
+              data-aria-label="playhead"
+              data-title="goTime"
               value="00:00:00.000"
             /><span>/</span><span id="duration">00:00:00.000</span>
           </div>
           <div class="playback">
-            <button id="home" title="Inicio"><i data-i="SkipBack"></i></button>
-            <button id="prev" title="Fotograma anterior (←)"><i data-i="StepBack"></i></button>
-            <button id="play" title="Reproducir o pausar (Espacio)"><i data-i="Play"></i></button>
-            <button id="next" title="Siguiente fotograma (→)"><i data-i="StepForward"></i></button>
-            <button id="end" title="Final"><i data-i="SkipForward"></i></button>
+            <button id="home" data-title="start"><i data-i="SkipBack"></i></button>
+            <button id="prev" data-title="prevFrame"><i data-i="StepBack"></i></button>
+            <button id="play" data-title="playPauseTip"><i data-i="Play"></i></button>
+            <button id="next" data-title="nextFrame"><i data-i="StepForward"></i></button>
+            <button id="end" data-title="end"><i data-i="SkipForward"></i></button>
           </div>
-          <button id="ratio" title="Cambiar formato del lienzo">
+          <button id="ratio" data-title="changeCanvas">
             <i data-i="Proportions"></i><span>Original</span>
           </button>
         </div>
@@ -113,24 +120,24 @@
       <aside class="panel inspector">
         <div class="tabs">
           <button id="tabClip"><i data-i="SlidersHorizontal"></i>Clip</button
-          ><button id="tabProject" class="active"><i data-i="Settings2"></i>Montaje</button>
+          ><button id="tabProject" class="active"><i data-i="Settings2"></i><span data-label="montage"></span></button>
         </div>
         <div id="settings"></div>
       </aside>
     </main>
-    <div id="grip" title="Arrastrá para ajustar la altura"></div>
+    <div id="grip" data-title="resizeGrip"></div>
     <section class="panel" id="tracks"></section>
     <dialog id="dialog">
       <div class="dialog-header">
         <h2></h2>
-        <button id="close" title="Cerrar"><i data-i="X"></i></button>
+        <button id="close" data-title="close"><i data-i="X"></i></button>
       </div>
       <div id="body"></div>
     </dialog>
     <div id="toast" role="status" hidden></div>
     <div id="fileDrop" hidden>
-      <div><i data-i="Files"></i><b>Soltá para importar a Medios</b>
-        <small>Videos, imágenes y audio · La línea de tiempo se conserva</small></div>
+      <div><i data-i="Files"></i><b data-label="dropHere"></b>
+        <small data-label="dropExplain"></small></div>
     </div>
   </body>
 </html>
