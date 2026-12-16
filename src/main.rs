@@ -277,7 +277,7 @@ fn run() -> Result<()> {
     let native = if server_only {
         None
     } else {
-        window::launch(&url, &home, &studio.bin)
+        window::launch(&url, &home, &studio.bin, studio.drops.clone())
     };
     #[cfg(not(windows))]
     let native = None;

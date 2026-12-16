@@ -364,6 +364,7 @@ main {
   text-align: center;
 }
 .asset {
+  touch-action: none;
   display: flex;
   gap: 9px;
   align-items: center;
@@ -830,6 +831,32 @@ kbd {
   color: var(--accent-text);
   padding: 3px 6px;
   background: var(--button);
+}
+#fileDrop {
+  pointer-events: none;
+  position: fixed;
+  inset: 10px;
+  z-index: 1050;
+  display: grid;
+  place-items: center;
+  background: #130f0bc2;
+  border: 2px dashed var(--accent-text);
+  border-radius: 12px;
+}
+#fileDrop > div {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 24px 32px;
+  background: var(--panel);
+  border: 1px solid var(--accent-edge);
+  border-radius: 12px;
+  font-size: 17px;
+}
+#fileDrop svg {
+  width: 32px;
+  height: 32px;
+  color: var(--accent-text);
 }
 #toast {
   position: fixed;

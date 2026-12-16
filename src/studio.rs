@@ -1,4 +1,6 @@
+mod drops;
 mod projects;
+pub(crate) use drops::DropInbox;
 pub(crate) use projects::local_source;
 
 use crate::{
@@ -21,6 +23,7 @@ use std::{
 
 pub struct Studio {
     pub bin: PathBuf,
+    pub drops: DropInbox,
     root: PathBuf,
     media_dir: PathBuf,
     registry: Mutex<projects::Registry>,
@@ -44,6 +47,7 @@ impl Studio {
         let home = root.parent().context("Carpeta de proyectos inválida")?;
         fs::create_dir_all(&root)?;
         Ok(Self {
+            drops: DropInbox::default(),
             encoders: render::Encoders::new(&bin.join("ffmpeg.exe")),
             bin,
             cache: media::Cache::new(home)?,
@@ -140,6 +144,8 @@ impl Studio {
             "activate" => self.activate(serde_json::from_slice(body)?),
             "save" => self.save(projects::decode(body)?),
             "import" => self.import(pick_files()),
+            "drop" => self.import(self.drops.take(serde_json::from_slice::<String>(body)?)?),
+            "extensions" => Ok(json!(media::EXTENSIONS)),
             "paste" => {
                 let req: clipboard::Paste = serde_json::from_slice(body)?;
                 match req.paths() {

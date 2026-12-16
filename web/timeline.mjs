@@ -143,7 +143,7 @@ export function validate(p) {
   }
 }
 /** @param {Asset | null} a */
-const initialDuration = (a) => (a ? (a.kind === 'image' ? 5 : a.duration) : 4)
+export const initialDuration = (a) => (a ? (a.kind === 'image' ? 5 : a.duration) : 4)
 /**
  * @param {Project} p @param {Asset | null} a @param {number} start
  * @param {string} [preferred] @param {boolean} [separate]

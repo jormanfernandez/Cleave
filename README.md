@@ -10,8 +10,8 @@ Cleave es un editor sencillo de videos para Windows. Podés recortar y unir clip
 
 ## Uso
 
-1. Abrí `Cleave.exe` con la carpeta `bin` al lado. Elegí **Importar archivos** o pegá medios con **Ctrl + V**.
-2. Arrastrá los clips a las pistas. Ajustá sus bordes para acortarlos y usá el clic derecho para dividirlos o aplicar filtros. Hacé doble clic en un título para editarlo.
+1. Abrí `Cleave.exe` con la carpeta `bin` al lado. Soltá archivos del Explorador en la ventana para agregarlos a **Medios**. También podés usar **Importar archivos** o **Ctrl + V**.
+2. Arrastrá un medio a una pista en el instante deseado o soltalo en la regla para crear una pista nueva. Ajustá los bordes para acortarlo y usá el clic derecho para dividirlo o aplicar filtros.
 3. En **Exportar**, elegí la resolución y revisá el peso estimado. **Automática** comprueba qué GPU admite el códec elegido y puede recurrir a la CPU.
 
 | Recorte vertical | Títulos en la vista previa | Exportación |

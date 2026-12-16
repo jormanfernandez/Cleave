@@ -4,7 +4,7 @@ use std::{
     fs,
     time::{Duration, Instant},
 };
-use webview2_com::ExecuteScriptCompletedHandler;
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
 use windows::core::HSTRING;
 
 fn script(view: &ICoreWebView2, code: &str) -> Result<String> {
@@ -35,13 +35,121 @@ fn wait_for(view: &ICoreWebView2, condition: &str) -> Result<()> {
     Ok(())
 }
 
-fn close_test(url: &str, dir: &Path, bin: &Path) -> Result<()> {
+// Send input only to the disposable WebView2 instance under test.
+fn input(view: &ICoreWebView2, method: &'static str, params: serde_json::Value) -> Result<()> {
+    let web = view.clone();
+    CallDevToolsProtocolMethodCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            web.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from(params.to_string()),
+                &handler,
+            )?;
+            Ok(())
+        }),
+        Box::new(|ok, _| ok),
+    )
+    .map_err(|err| anyhow::anyhow!("{err}"))
+}
+
+fn dispatch_drop(view: &ICoreWebView2, files: &[&Path]) -> Result<()> {
+    for kind in ["dragEnter", "dragOver", "drop"] {
+        input(
+            view,
+            "Input.dispatchDragEvent",
+            serde_json::json!({
+                "type":kind, "x":80, "y":125,
+                "data":{"items":[], "files":files, "dragOperationsMask":1}
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn drag_to_track(web: &ICoreWebView2) -> Result<()> {
+    let positions = script(web, "['.asset .thumb','.tr-video .tr-lane'].map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})")?;
+    let [start, end]: [[f64; 2]; 2] = serde_json::from_str(&positions)?;
+    for (kind, point, buttons) in [
+        ("mouseMoved", start, 0),
+        ("mousePressed", start, 1),
+        ("mouseMoved", end, 1),
+        ("mouseReleased", end, 0),
+    ] {
+        input(
+            web,
+            "Input.dispatchMouseEvent",
+            serde_json::json!({
+                "type":kind, "x":point[0], "y":point[1],
+                "button":"left", "buttons":buttons, "clickCount":1
+            }),
+        )?;
+    }
+    wait_for(web, "!!document.querySelector('.tr-video .tr-clip')")?;
+    let at = script(web, "document.querySelector('#at').value")?;
+    ensure!(
+        at.contains("00:00:15."),
+        "Tiempo de inserción inesperado: {at}"
+    );
+    Ok(())
+}
+
+fn test_explorer_drop(web: &ICoreWebView2, dir: &Path, bin: &Path) -> Result<()> {
+    let image = dir.join("Luz de día.PNG");
+    let invalid = dir.join("texto.txt");
+    fs::write(&invalid, b"not media")?;
+    let status = crate::media::command(&bin.join("ffmpeg.exe"))
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=80x60",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&image)
+        .status()?;
+    assert!(status.success());
+    dispatch_drop(web, &[&image, &invalid])?;
+    wait_for(web, "document.querySelectorAll('.asset').length === 1 && !document.querySelector('#import').disabled")?;
+    assert_eq!(
+        script(web, "document.querySelectorAll('.tr-clip').length")?,
+        "0"
+    );
+    assert_eq!(
+        script(
+            web,
+            "document.querySelector('.asset').title.split('\\n')[0]"
+        )?,
+        serde_json::to_string(&image)?
+    );
+    assert!(script(web, "document.querySelector('#toast').textContent")?.contains("texto.txt"));
+    assert!(!dir.join("Medios").exists());
+    assert!(image.is_file());
+    drag_to_track(web)?;
+    script(web, "document.querySelector('#closeProject').click()")?;
+    wait_for(
+        web,
+        "!!document.querySelector('dialog[open] #confirmAction')",
+    )?;
+    script(web, "document.querySelector('#confirmAction').click()")?;
+    wait_for(
+        web,
+        "!document.querySelector('dialog[open]') && !document.querySelector('.asset')",
+    )?;
+    assert!(image.is_file());
+    Ok(())
+}
+
+fn close_test(url: &str, dir: &Path, bin: &Path, drops: DropInbox) -> Result<()> {
     let hwnd = frame()?;
     let controller = browser::create(
         hwnd,
         url,
         &dir.join("Ventana"),
         &bin.join("WebView2Loader.dll"),
+        drops,
     )?;
     let web = unsafe { controller.CoreWebView2()? };
     unsafe { controller.SetIsVisible(true)? };
@@ -52,8 +160,26 @@ fn close_test(url: &str, dir: &Path, bin: &Path) -> Result<()> {
         "document.querySelector('#saved')?.textContent === 'Edición rápida'",
     )?;
     assert!(READY.get());
+    test_explorer_drop(&web, dir, bin)?;
     if cfg!(debug_assertions) && std::env::var_os("CLEAVE_FIXTURES").is_some() {
-        script(&web, "document.querySelector('#start').click()")?;
+        let sample = std::env::split_paths(&std::env::var_os("CLEAVE_FIXTURES").unwrap())
+            .next()
+            .unwrap();
+        dispatch_drop(&web, &[&sample, &sample])?;
+        wait_for(&web, "document.querySelectorAll('.asset').length === 1 && !document.querySelector('#import').disabled")?;
+        assert_eq!(
+            script(&web, "document.querySelectorAll('.tr-clip').length")?,
+            "0"
+        );
+        assert_eq!(
+            script(
+                &web,
+                "document.querySelector('.asset').title.split('\\n')[0]"
+            )?,
+            serde_json::to_string(&sample)?
+        );
+        assert!(!dir.join("Medios").exists());
+        script(&web, "document.querySelector('.asset .here').click()")?;
         wait_for(&web, "!!document.querySelector('.tr-video .tr-clip')")?;
         script(&web, "window.testVideo=document.createElement('video');testVideo.muted=true;testVideo.preload='auto'; testVideo.src='media/'+document.querySelector('.asset').dataset.asset; testVideo.currentTime=1; testVideo.play();")?;
         if let Err(e) = wait_for(
@@ -136,6 +262,7 @@ fn native_close_prompts_before_saving_and_respects_cancellation() -> Result<()> 
     let dir = tempfile::tempdir()?;
     let bin = std::env::current_dir()?.join("bin");
     let studio = std::sync::Arc::new(Studio::new(bin.clone(), dir.path().join("Proyectos"))?);
+    let drops = studio.drops.clone();
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
     let prefix = format!("/{}/", uuid::Uuid::new_v4().simple());
     let url = format!("http://{}{prefix}", server.server_addr());
@@ -157,7 +284,7 @@ fn native_close_prompts_before_saving_and_respects_cancellation() -> Result<()> 
         Ok(())
     });
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let result = close_test(&url, dir.path(), &bin);
+    let result = close_test(&url, dir.path(), &bin, drops);
     VIEW.with(|slot| {
         if let Some(view) = slot.take() {
             let _ = unsafe { view.Close() };

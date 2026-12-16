@@ -1,5 +1,6 @@
 //! A Win32 owner lets the editor finish (or cancel) a manual save before WM_CLOSE.
 mod browser;
+use crate::studio::DropInbox;
 #[cfg(all(test, feature = "native-dialog-tests"))]
 mod tests;
 use anyhow::{ensure, Result};
@@ -28,7 +29,12 @@ thread_local! {
     static READY: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn launch(url: &str, home: &Path, bin: &Path) -> Option<thread::JoinHandle<()>> {
+pub fn launch(
+    url: &str,
+    home: &Path,
+    bin: &Path,
+    drops: DropInbox,
+) -> Option<thread::JoinHandle<()>> {
     let (tx, rx) = mpsc::channel();
     let profile = home.join("Ventana").join("WebView2");
     let loader = bin.join("WebView2Loader.dll");
@@ -37,7 +43,7 @@ pub fn launch(url: &str, home: &Path, bin: &Path) -> Option<thread::JoinHandle<(
         if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() } {
             return;
         }
-        if let Err(e) = run(&url, &profile, &loader, tx) {
+        if let Err(e) = run(&url, &profile, &loader, tx, drops) {
             eprintln!("WebView2: {e:#}");
         }
         VIEW.with(|slot| {
@@ -50,10 +56,16 @@ pub fn launch(url: &str, home: &Path, bin: &Path) -> Option<thread::JoinHandle<(
     rx.recv().ok().map(|()| handle)
 }
 
-fn run(url: &str, profile: &Path, loader: &Path, started: mpsc::Sender<()>) -> Result<()> {
+fn run(
+    url: &str,
+    profile: &Path,
+    loader: &Path,
+    started: mpsc::Sender<()>,
+    drops: DropInbox,
+) -> Result<()> {
     let hwnd = frame()?;
     crate::taskbar::attach_native(hwnd);
-    let view = browser::create(hwnd, url, profile, loader)?;
+    let view = browser::create(hwnd, url, profile, loader, drops)?;
     resize(hwnd, &view)?;
     unsafe { view.SetIsVisible(true)? };
     VIEW.with(|slot| slot.replace(Some(view)));

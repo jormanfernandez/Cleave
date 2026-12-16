@@ -3,6 +3,7 @@ import * as T from './timeline.mjs'
 import { Waves } from './waves'
 
 export interface TrackHost {
+  pause: () => void
   project: () => Project
   selected: () => string
   time: () => number
@@ -100,7 +101,6 @@ function stamp(sec: number, precision = 0) {
 
 const steps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]
 const DRAG_THRESHOLD = 3
-const ASSET_TYPE = 'application/x-cleave'
 
 export class Tracks {
   private readonly scroll: HTMLElement
@@ -126,8 +126,8 @@ export class Tracks {
   private painting = false
   private refreshWaves = false
   private dragging = false
-  private dragAsset?: Asset
   private dropTarget?: HTMLElement
+  private readonly dropPreview = document.createElement('div')
   private cancelDrag?: () => void
   private scrollX = 0
 
@@ -200,19 +200,6 @@ export class Tracks {
       if (this.host.time() < c.start || this.host.time() >= T.end(c)) this.host.seek(c.start)
       this.host.action('edit-text')
     }
-    // Only dragstart and drop expose the payload. Keep the kind for dragover.
-    document.addEventListener('dragstart', (e) => {
-      const asset = this.media(e)
-      if (!asset) return
-      this.dragAsset = asset
-      this.root.dataset.dragKind = asset.kind === 'audio' ? 'audio' : 'video'
-    })
-    document.addEventListener('dragend', () => this.endDrop())
-    this.scroll.ondragover = (e) => this.dragOver(e)
-    this.scroll.ondragleave = (e) => {
-      if (!this.scroll.contains(e.relatedTarget as Node)) this.clearDrop()
-    }
-    this.scroll.ondrop = (e) => this.drop(e)
     new ResizeObserver(() => this.layout()).observe(this.scroll)
   }
 
@@ -241,7 +228,6 @@ export class Tracks {
 
   render() {
     this.cancelDrag?.()
-    this.endDrop()
     const p = this.host.project()
     if (this.projectId !== p.id) {
       this.projectId = p.id
@@ -554,7 +540,7 @@ export class Tracks {
         e,
         (point) => this.seek(this.x(point)),
         () => {},
-        false,
+        'seek',
       )
     }
   }
@@ -563,7 +549,7 @@ export class Tracks {
     start: PointerEvent,
     move: (point: Pointer) => void,
     finish: (ok: boolean) => void,
-    extend: boolean,
+    mode: 'seek' | 'clip' | 'asset',
   ) {
     this.dragging = true
     let last: Pointer = start
@@ -571,15 +557,29 @@ export class Tracks {
     const update = () => {
       pending = 0
       const x = this.x(last) - this.scroll.scrollLeft
+      const asset = mode === 'asset'
+      if (asset) {
+        const r = this.scroll.getBoundingClientRect()
+        if (last.clientY < r.top || last.clientY > r.bottom || x < 0 || x > this.viewport) {
+          move(last)
+          return
+        }
+        const y = last.clientY - this.ruler.getBoundingClientRect().bottom
+        const bottom = r.bottom - last.clientY
+        const before = this.scroll.scrollTop
+        if (y >= 0 && y < 12) this.scroll.scrollTop -= 6
+        else if (bottom < 12) this.scroll.scrollTop += 6
+        if (this.scroll.scrollTop !== before) pending = requestAnimationFrame(update)
+      }
       const dx = x < 12 ? x - 12 : x > this.viewport - 12 ? x - this.viewport + 12 : 0
       if (dx) {
         const offset = this.scroll.scrollLeft + T.clamp(dx * 0.3, -24, 24)
-        if (extend && offset + this.scroll.clientWidth > this.space.clientWidth) {
+        if (mode !== 'seek' && offset + this.scroll.clientWidth > this.space.clientWidth) {
           this.space.style.width = Math.ceil(offset + this.scroll.clientWidth + 40) + 'px'
         }
         const before = this.scroll.scrollLeft
         this.scroll.scrollLeft = offset
-        if (before !== this.scroll.scrollLeft) pending = requestAnimationFrame(update)
+        if (!pending && before !== this.scroll.scrollLeft) pending = requestAnimationFrame(update)
       }
       move(last)
     }
@@ -600,6 +600,7 @@ export class Tracks {
       }
     }
     const cancel = () => stop(false)
+    const capture = mode === 'asset' ? start.currentTarget as HTMLElement : undefined
     const stop = (ok: boolean) => {
       this.dragging = false
       this.cancelDrag = undefined
@@ -609,15 +610,17 @@ export class Tracks {
       window.removeEventListener('pointercancel', onUp)
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('blur', cancel)
+      capture?.removeEventListener('lostpointercapture', onUp)
       this.guide.hidden = true
       finish(ok)
     }
-    if (extend) this.cancelDrag = cancel
+    if (mode !== 'seek') this.cancelDrag = cancel
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('blur', cancel)
+    capture?.addEventListener('lostpointercapture', onUp)
   }
 
   private drag(e: PointerEvent, p: Project, c: Clip, mode: EditMode) {
@@ -655,7 +658,7 @@ export class Tracks {
         c.track = target
       }, c.id)
     }
-    this.gesture(e, move, finish, true)
+    this.gesture(e, move, finish, 'clip')
   }
 
   private rowAt(y: number) {
@@ -689,49 +692,92 @@ export class Tracks {
     this.guide.dataset.time = stamp(t, 3)
   }
 
-  private media(e: DragEvent) {
-    const id = e.dataTransfer?.getData(ASSET_TYPE)
-    return id ? this.host.project().assets.find((a) => a.id === id) : undefined
+  dragFromLibrary(start: PointerEvent, asset: Asset) {
+    if (!start.isPrimary || start.button !== 0 || this.dragging || (start.target as Element).closest('button')) return
+    const card = start.currentTarget as HTMLElement
+    const project = this.host.project()
+    let tip: HTMLElement | undefined
+    let drop: Drop | undefined
+    let blocked = false
+    const move = (point: Pointer) => {
+      if (!tip) {
+        if (Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) < DRAG_THRESHOLD) return
+        this.host.pause()
+        this.root.dataset.dragKind = asset.kind === 'audio' ? 'audio' : 'video'
+        card.classList.add('asset-dragging')
+        tip = el('asset-tip', document.body)
+      }
+      const node = document.elementFromPoint(point.clientX, point.clientY)
+      drop = node && this.scroll.contains(node) ? this.destination(node, point, asset) : undefined
+      blocked = !!drop && this.occupied(drop, asset)
+      this.indicateDrop(drop, asset, blocked)
+      const instruction = node?.closest('.tr-row') ? 'Pista incompatible o bloqueada' : 'Arrastrá a una pista o a la regla'
+      tip.textContent = !drop ? instruction : blocked ? 'Ocupado · Usá la regla para crear otra pista' :
+        drop.placement === 'new' ? 'Nueva pista · ' + stamp(drop.time, 3) :
+        drop.placement === 'time' ? 'Soltá para insertar' : asset.name
+      tip.classList.toggle('invalid', blocked || (!drop && !!node?.closest('.tr-row')))
+      tip.style.left = Math.max(6, Math.min(innerWidth - 296, point.clientX + 14)) + 'px'
+      tip.style.top = Math.max(6, point.clientY - 43) + 'px'
+    }
+    const finish = (ok: boolean) => {
+      if (card.hasPointerCapture(start.pointerId)) card.releasePointerCapture(start.pointerId)
+      if (!tip) return
+      tip.remove()
+      card.classList.remove('asset-dragging')
+      delete this.root.dataset.dragKind
+      this.clearDrop()
+      if (ok && drop && !blocked && project === this.host.project()) {
+        this.host.action(`drop:${asset.id}:${drop.placement}:${drop.time}:${drop.track}`)
+      } else this.layout()
+    }
+    card.setPointerCapture(start.pointerId)
+    this.gesture(start, move, finish, 'asset')
   }
 
-  private dragOver(e: DragEvent) {
-    if (!e.dataTransfer?.types.includes(ASSET_TYPE)) return
-    e.preventDefault()
-    const asset = this.dragAsset ?? this.media(e)
-    const drop = asset && this.destination(e, asset)
+  private occupied(drop: Drop, asset: Asset) {
+    if (drop.placement !== 'time') return false
+    const end = drop.time + T.initialDuration(asset)
+    let overlaps = false
+    for (const c of this.host.project().clips) {
+      if (c.track !== drop.track) continue
+      if (Math.abs(c.start - drop.time) <= 1e-5 || Math.abs(T.end(c) - drop.time) <= 1e-5) return false
+      if (c.start < end - 1e-5 && T.end(c) > drop.time + 1e-5) overlaps = true
+    }
+    return overlaps
+  }
+
+  private indicateDrop(drop: Drop | undefined, asset: Asset, blocked: boolean) {
     if (this.dropTarget !== drop?.target) this.clearDrop()
-    e.dataTransfer.dropEffect = 'none'
     if (!drop) return
-    const occupied =
-      drop.placement === 'time' &&
-      this.host
-        .project()
-        .clips.some(
-          (c) => c.track === drop.track && c.start < drop.time - 1e-5 && T.end(c) > drop.time + 1e-5,
-        )
-    if (!occupied) e.dataTransfer.dropEffect = 'copy'
     this.dropTarget = drop.target
-    this.dropTarget.classList.toggle('tr-target', !occupied)
-    this.showGuide(drop.time, occupied)
+    drop.target.classList.toggle('tr-target', !blocked)
+    this.showGuide(drop.time, blocked)
+    const lane = this.rows.get(drop.track)
+    if (!lane) return
+    const box = this.dropPreview
+    if (box.parentElement !== lane) {
+      box.className = 'tr-drop-preview'
+      box.textContent = asset.name
+      lane.append(box)
+    }
+    const left = Math.round(drop.time * this.scale)
+    box.classList.toggle('tr-conflict', blocked)
+    box.style.left = left + 'px'
+    box.style.width = Math.max(4, Math.round(T.initialDuration(asset) * this.scale)) + 'px'
+    box.style.maxWidth = `max(0px, 100% - ${left}px)`
   }
 
   private clearDrop() {
     this.dropTarget?.classList.remove('tr-target')
     this.dropTarget = undefined
+    this.dropPreview.remove()
     this.guide.hidden = true
   }
 
-  private endDrop() {
-    this.clearDrop()
-    this.dragAsset = undefined
-    delete this.root.dataset.dragKind
-  }
-
-  private destination(e: DragEvent, asset: Asset): Drop | undefined {
-    const node = e.target as Element
+  private destination(node: Element, e: Pointer, asset: Asset): Drop | undefined {
     const zone = node.closest<HTMLElement>('[data-placement]')
-    if (node === this.ruler || node.closest('.tr-corner')) {
-      const time = node === this.ruler ? this.dropTime(e) : 0
+    if (node === this.ruler || node.closest('.tr-corner') || node === this.space) {
+      const time = node.closest('.tr-corner') ? 0 : this.dropTime(e)
       return { target: this.corner.querySelector('.tr-drop')!, placement: 'new', track: '', time }
     }
     const row = node.closest<HTMLElement>('.tr-row')
@@ -748,7 +794,7 @@ export class Tracks {
     return { target: row, placement: 'time', track, time }
   }
 
-  private dropTime(e: DragEvent, track?: string) {
+  private dropTime(e: Pointer, track?: string) {
     const p = this.host.project()
     const time = Math.max(0, this.x(e) / this.scale)
     let best = T.frame(p, time)
@@ -777,15 +823,5 @@ export class Tracks {
       consider(T.end(clip))
     }
     return best
-  }
-
-  private drop(e: DragEvent) {
-    if (!e.dataTransfer?.types.includes(ASSET_TYPE)) return
-    e.preventDefault()
-    const asset = this.media(e)
-    const drop = asset && this.destination(e, asset)
-    this.endDrop()
-    if (!drop || !asset) return
-    this.host.action(`drop:${asset.id}:${drop.placement}:${drop.time}:${drop.track}`)
   }
 }

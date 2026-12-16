@@ -1,4 +1,4 @@
-use super::{EXIT, READY};
+use super::{DropInbox, EXIT, READY};
 use anyhow::{anyhow, Context, Result};
 use std::{ffi::c_void, path::Path, sync::mpsc};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
@@ -66,6 +66,7 @@ pub(super) fn create(
     url: &str,
     profile: &Path,
     loader: &Path,
+    drops: DropInbox,
 ) -> Result<ICoreWebView2Controller> {
     let env = environment(profile, loader)?;
     let (tx, rx) = mpsc::channel();
@@ -91,14 +92,14 @@ pub(super) fn create(
             .cast::<ICoreWebView2Settings3>()?
             .SetAreBrowserAcceleratorKeysEnabled(false)?;
         view.cast::<ICoreWebView2Controller4>()?
-            .SetAllowExternalDrop(false)?;
-        bind(&web, hwnd, url)?;
+            .SetAllowExternalDrop(true)?;
+        bind(&web, hwnd, url, drops)?;
         web.Navigate(&HSTRING::from(url))?;
     }
     Ok(view)
 }
 
-fn bind(web: &ICoreWebView2, hwnd: HWND, url: &str) -> Result<()> {
+fn bind(web: &ICoreWebView2, hwnd: HWND, url: &str, drops: DropInbox) -> Result<()> {
     let allowed = url.to_owned();
     let source = url.to_owned();
     let mut token = EventRegistrationToken::default();
@@ -128,7 +129,7 @@ fn bind(web: &ICoreWebView2, hwnd: HWND, url: &str) -> Result<()> {
             &mut token,
         )?;
         web.add_WebMessageReceived(
-            &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            &WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
                 if let Some(args) = args {
                     let mut uri = PWSTR::null();
                     args.Source(&mut uri)?;
@@ -140,6 +141,16 @@ fn bind(web: &ICoreWebView2, hwnd: HWND, url: &str) -> Result<()> {
                     match take_pwstr(message).as_str() {
                         "ready" => READY.set(true),
                         "exit" => PostMessageW(hwnd, EXIT, WPARAM(0), LPARAM(0))?,
+                        msg if msg.starts_with("drop:") => {
+                            if let Some(web) = sender {
+                                let id = &msg[5..];
+                                let ok = receive_files(&args, &drops, id).is_ok();
+                                let result = if ok { "ok" } else { "error" };
+                                web.PostWebMessageAsString(&HSTRING::from(format!(
+                                    "{msg}:{result}"
+                                )))?;
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -149,4 +160,27 @@ fn bind(web: &ICoreWebView2, hwnd: HWND, url: &str) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+// Only WebView2's file objects supply paths. FFprobe runs later on an API worker.
+fn receive_files(
+    args: &ICoreWebView2WebMessageReceivedEventArgs,
+    drops: &DropInbox,
+    id: &str,
+) -> Result<()> {
+    let args = args.cast::<ICoreWebView2WebMessageReceivedEventArgs2>()?;
+    unsafe {
+        let objects = args.AdditionalObjects()?;
+        let mut count = 0;
+        objects.Count(&mut count)?;
+        anyhow::ensure!((1..=4096).contains(&count), "Cantidad de archivos inválida");
+        let mut paths = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let file = objects.GetValueAtIndex(i)?.cast::<ICoreWebView2File>()?;
+            let mut path = PWSTR::null();
+            file.Path(&mut path)?;
+            paths.push(std::path::PathBuf::from(take_pwstr(path)));
+        }
+        drops.stage(id, paths)
+    }
 }

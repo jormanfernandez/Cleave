@@ -371,6 +371,52 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+.asset-dragging {
+  cursor: grabbing;
+  border-color: var(--accent-edge);
+}
+.asset-tip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 980;
+  max-width: 290px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 7px 11px;
+  background: var(--panel);
+  color: var(--ivory);
+  border: 1px solid var(--accent-edge);
+  box-shadow: 0 4px 12px #0007;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.asset-tip.invalid {
+  color: #ffada0;
+}
+.tracks .tr-drop-preview {
+  position: absolute;
+  pointer-events: none;
+  top: 4px;
+  bottom: 4px;
+  z-index: 3;
+  border-radius: 5px;
+  border: 1px dashed var(--tr-ink);
+  background: color-mix(in srgb, var(--tr-fill) 83%, transparent);
+  color: var(--ivory);
+  display: flex;
+  align-items: center;
+  text-indent: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tracks .tr-drop-preview.tr-conflict {
+  background: #702028cf;
+  border-color: #ff9993;
+}
+.tracks .tr-target .tr-empty {
+  display: none;
+}
 .tracks .tr-empty {
   position: absolute;
   inset: 5px 10px;

@@ -5,7 +5,8 @@ import { Preview } from './preview'
 import { Inspector } from './inspector'
 import { Handles } from './handles'
 import { bindQuickMenu } from './quick'
-import { extractFrame, onPaste, savePngButton, type Batch } from './transfer'
+import { extractFrame, onFileDrop, onPaste, savePngButton, type Batch } from './transfer'
+import { native } from './desktop'
 import { cropEditor } from './crop'
 import { Projects } from './projects'
 import { confirmAction } from './projectDialog'
@@ -42,6 +43,7 @@ const canvas = $<HTMLCanvasElement>('screen')
 const projects = new Projects(current, load)
 bindIcons()
 const tracks = new Tracks($('tracks'), {
+  pause: () => preview.pause(),
   project: current,
   selected: () => selected,
   time: () => time,
@@ -213,17 +215,20 @@ function mediaTab(media: boolean) {
   $('media').hidden = !media
   $('notesPane').hidden = media
 }
-function renderMedia() {
-  const key = p.id + p.assets.map((a) => a.id).join(',')
-  if (key === recentAssets) return
-  recentAssets = key
+function updateFoot() {
   const n = p.assets.length
   $('foot').textContent = n
     ? n + (n === 1 ? ' archivo' : ' archivos') + ' · ' + bytes(p.assets.reduce((v, a) => v + a.bytes, 0))
     : 'MP4, MOV, MKV, imágenes y audio'
-  $('assets').innerHTML = n
+}
+function renderMedia() {
+  const key = p.id + p.assets.map((a) => a.id).join(',')
+  if (key === recentAssets) return
+  recentAssets = key
+  updateFoot()
+  $('assets').innerHTML = p.assets.length
     ? ''
-    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Importá videos, imágenes o audio para empezar.</small></div>`
+    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Arrastrá videos, imágenes o audio desde el Explorador.</small></div>`
   for (const a of p.assets) {
     const card = document.createElement('article')
     card.className = 'asset'
@@ -239,17 +244,13 @@ function renderMedia() {
       e.stopPropagation()
       e.preventDefault()
     }
-    card.draggable = true
+    card.onpointerdown = (e) => tracks.dragFromLibrary(e, a)
     card.title =
       a.path +
       '\n' +
       (a.kind === 'video' ? videoRate(a.fps) + ' · ' + (a.bitrate / 1e6).toFixed(1) + ' Mb/s · ' : '') +
       bytes(a.bytes) +
-      '\nDoble clic para agregar al final'
-    card.ondragstart = (e) => {
-      e.dataTransfer!.setData('application/x-cleave', a.id)
-      e.dataTransfer!.effectAllowed = 'copy'
-    }
+      '\nArrastrá a una pista o hacé doble clic para agregar al final'
     card.ondblclick = (e) => {
       if (!(e.target as Element).closest('button')) add(a, T.length(p))
     }
@@ -364,24 +365,44 @@ function includeMedia(assets: Asset[], paste: boolean, start: number) {
   if (paste && selected === inserted) notify('Pegado en Medios y en la línea de tiempo')
 }
 
-async function ingest(get?: () => Promise<Batch>) {
+function addToLibrary(assets: Asset[]) {
+  const paths = new Set(p.assets.map((a) => a.path.toLowerCase()))
+  const added = assets.filter((a) => {
+    const key = a.path.toLowerCase()
+    if (paths.has(key)) return false
+    paths.add(key)
+    return true
+  })
+  mediaTab(true)
+  if (!added.length) return 'Los archivos ya están en Medios.'
+  edit(() => p.assets.push(...added))
+  $('assets').lastElementChild?.scrollIntoView({ block: 'nearest' })
+  return added.length === 1 ? '1 archivo agregado a Medios.' : `${added.length} archivos agregados a Medios.`
+}
+
+async function ingest(get?: () => Promise<Batch>, libraryOnly = false) {
   if (button('import').disabled) return
   preview.pause()
   const origin = p.id,
     start = T.frame(p, time)
   button('import').disabled = button('start').disabled = true
-  $('foot').textContent = get ? 'Pegando archivos…' : 'Leyendo metadatos…'
+  $('foot').textContent = get && !libraryOnly ? 'Pegando archivos…' : 'Leyendo metadatos…'
   try {
     await projects.ready()
     if (origin !== p.id) return
     const { assets, errors } = get ? await get() : await api<Batch>('import')
     if (origin !== p.id) return notify('Cambiaste de proyecto antes de terminar la importación.')
-    if (assets.length) includeMedia(assets, !!get, start)
-    if (errors.length) notify(errors.join('\n'))
+    const messages: string[] = []
+    if (assets.length) {
+      if (libraryOnly) messages.push(addToLibrary(assets))
+      else includeMedia(assets, !!get, start)
+    }
+    messages.push(...errors.slice(0, 3))
+    if (errors.length > 3) messages.push(`Y ${errors.length - 3} errores más.`)
+    if (messages.length) notify(messages.join('\n'))
   } finally {
     button('import').disabled = button('start').disabled = false
-    recentAssets = ''
-    renderMedia()
+    updateFoot()
   }
 }
 function drop(key: string) {
@@ -567,6 +588,7 @@ function controls() {
     contextTime: (x) => tracks.contextTime(x),
   })
   onPaste((get) => void ingest(get).catch(notify))
+  onFileDrop((get) => void ingest(get, true).catch(notify))
   $('takeFrame').onclick = () => void capture()
   $('tabMedia').onclick = () => mediaTab(true)
   $('tabNotes').onclick = () => mediaTab(false)
@@ -643,19 +665,16 @@ function controls() {
   }
   new ResizeObserver(resize).observe($('stage'))
   document.addEventListener('keydown', keyboard)
-  const native = (window as Window & { chrome?: { webview?: {
-    addEventListener: (type: 'message', handler: (e: MessageEvent) => void) => void
-    postMessage: (value: string) => void
-  } } }).chrome?.webview
-  if (native) {
-    native.addEventListener('message', (event) => {
+  const bridge = native
+  if (bridge) {
+    bridge.addEventListener('message', (event) => {
       if (event.data !== 'close' || projects.locked || exporting() || !canNavigate()) return
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       preview.pause()
       if (document.fullscreenElement) void document.exitFullscreen()
-      void projects.beforeLeaving(() => native.postMessage('exit'))
+      void projects.beforeLeaving(() => bridge.postMessage('exit'))
     })
-    native.postMessage('ready')
+    bridge.postMessage('ready')
   }
   window.onbeforeunload = (e) => {
     if (projects.dirty || projects.locked || exporting()) {

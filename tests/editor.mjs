@@ -15,6 +15,7 @@ import { resolve, join, dirname, basename } from 'node:path'
 import assert from 'node:assert/strict'
 import { testDirect } from './direct.mjs'
 import { testLibrary } from './library.mjs'
+import { testDrag } from './drag.mjs'
 
 mkdirSync('.local', { recursive: true })
 const dir = mkdtempSync(resolve('.local', 'ui-'))
@@ -106,6 +107,7 @@ try {
   await page.locator('#clearCache').waitFor()
   assert.match(await page.innerText('#dialog'), /1 GiB/)
   await click('#storageDone')
+  await testDrag({ page, click, still, music, short, shot })
   await click('#start')
   await page.locator('.tr-video .tr-clip').first().waitFor()
   assert.equal(await page.locator('.asset').count(), 3)

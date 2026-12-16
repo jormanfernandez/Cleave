@@ -1,5 +1,6 @@
 import type { Asset, Project } from './types'
-import { api, notify } from './common'
+import { $, api, dialog, notify } from './common'
+import { native, stageDrop } from './desktop'
 import { activeVisuals, visualTime } from './handles'
 
 export type Batch = { assets: Asset[]; errors: string[] }
@@ -19,6 +20,10 @@ async function paste(files: File[]): Promise<Batch> {
   const refs = files.map(({ name, size }) => ({ name, size }))
   const originals = await api<Batch | null>('paste', { files: refs })
   if (originals) return originals
+  return uploadBatch(files)
+}
+
+async function uploadBatch(files: File[]): Promise<Batch> {
   const batch: Batch = { assets: [], errors: [] }
   for (const file of files) {
     try {
@@ -28,6 +33,53 @@ async function paste(files: File[]): Promise<Batch> {
     }
   }
   return batch
+}
+
+async function fromExplorer(files: File[]): Promise<Batch> {
+  if (!files.length) throw Error('Soltá archivos de video, imagen o audio. Las carpetas no se importan.')
+  if (files.length > 4096) throw Error('Soltá hasta 4096 archivos por vez.')
+  if (native?.postMessageWithAdditionalObjects) {
+    const token = await stageDrop(native, files)
+    return api<Batch>('drop', token)
+  }
+  // Edge running outside WebView2 cannot expose local paths. Reuse the streaming paste path.
+  const extensions = new Set(await api<string[]>('extensions'))
+  const allowed = files.filter((f) => f.size && extensions.has(f.name.split('.').pop()!.toLowerCase()))
+  const result = await uploadBatch(allowed)
+  if (allowed.length !== files.length)
+    result.errors.push('Se omitieron archivos vacíos o de formatos no admitidos.')
+  return result
+}
+
+export function onFileDrop(handler: (get: () => Promise<Batch>) => void) {
+  const overlay = $('fileDrop')
+  const blocked = () => dialog.open || $<HTMLButtonElement>('import').disabled
+  const hide = () => { overlay.hidden = true }
+  const over = (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return
+    e.preventDefault()
+    overlay.hidden = blocked()
+    e.dataTransfer.dropEffect = overlay.hidden ? 'none' : 'copy'
+  }
+  document.addEventListener('dragenter', over, true)
+  document.addEventListener('dragover', over, true)
+  document.addEventListener('dragleave', (e) => {
+    if (!e.relatedTarget) hide()
+  }, true)
+  window.addEventListener('blur', hide)
+  document.addEventListener('dragend', hide)
+  document.addEventListener('drop', (e) => {
+    hide()
+    if (!e.dataTransfer?.types.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (blocked()) return
+    const files = Array.from(e.dataTransfer.items)
+      .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry()?.isDirectory)
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => !!file)
+    handler(() => fromExplorer(files))
+  }, true)
 }
 
 export function onPaste(handler: (get: () => Promise<Batch>) => void) {

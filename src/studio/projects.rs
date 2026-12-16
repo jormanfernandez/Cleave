@@ -556,6 +556,10 @@ impl Studio {
     }
 
     pub(super) fn import_one(&self, path: &Path) -> Result<Asset> {
+        ensure!(
+            media::EXTENSIONS.contains(&media::ext(path).as_str()),
+            "Formato no admitido"
+        );
         local_source(path)?.context("No se encontró el archivo")?;
         self.register(media::probe(&self.bin, path)?)
     }
