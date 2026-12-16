@@ -10,15 +10,24 @@ Cleave es un editor sencillo de videos para Windows. Podés recortar y unir clip
 
 ## Uso
 
-1. Abrí `Cleave.exe` con la carpeta `bin` al lado. Soltá archivos del Explorador en la ventana para agregarlos a **Medios**. También podés usar **Importar archivos** o **Ctrl + V**.
-2. Arrastrá un medio a una pista en el instante deseado o soltalo en la regla para crear una pista nueva. Ajustá los bordes para acortarlo y usá el clic derecho para dividirlo o aplicar filtros.
-3. En **Exportar**, elegí la resolución y revisá el peso estimado. **Automática** comprueba qué GPU admite el códec elegido y puede recurrir a la CPU.
+Abrí `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin título**, con el lienzo en blanco. Podés editar y exportar sin crear un proyecto.
+
+1. Soltá archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
+2. Arrastrá un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Soltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
+3. Arrastrá los bordes de un clip para ajustar su duración o hacé clic derecho para dividirlo o aplicar filtros.
+4. En **Exportar**, elegí la resolución y revisá el peso estimado del MP4. La codificación automática busca una GPU compatible con el códec elegido y puede recurrir a la CPU.
+
+Con clic derecho en **Medios** podés localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
 
 | Recorte vertical | Títulos en la vista previa | Exportación |
 | :---: | :---: | :---: |
 | [![Recorte a 9:16](docs/images/encuadre.png)](docs/images/encuadre.png) | [![Edición de un título sobre el video](docs/images/titulos.png)](docs/images/titulos.png) | [![Exportación AV1 con AMD AMF](docs/images/exportar.png)](docs/images/exportar.png) |
 
-Cada sesión empieza en **Sin título**. Podés exportar sin crear un proyecto. **Ctrl + S** guarda el montaje y las notas, y **Ctrl + W** vuelve al lienzo en blanco. El guardado es manual. Conservá los originales en su ubicación. [Guía de uso y pruebas](docs/GUIA.md).
+## Proyectos
+
+**El guardado es manual.** Usá **Ctrl + S** para guardar el montaje y las notas. La primera vez, elegí un nombre. **Ctrl + W** cierra el proyecto y vuelve al lienzo en blanco. Si hay cambios pendientes, podés guardarlos, descartarlos o cancelar el cierre.
+
+Desde **Proyectos** podés retomar un montaje, eliminarlo con la papelera o elegir **Eliminar todos**. Cleave pide confirmación y conserva los archivos originales y las exportaciones. [Guía de uso y pruebas](docs/GUIA.md).
 
 ## Compatibilidad
 
@@ -36,12 +45,13 @@ Cada sesión empieza en **Sin título**. Podés exportar sin crear un proyecto. 
 | U | Desvincular el grupo |
 | J | Unir cortes consecutivos del mismo original desde el clip izquierdo |
 | T, M | Agregar texto o alternar un marcador |
-| Supr | Eliminar la selección y sus vínculos |
+| Supr | Quitar el archivo seleccionado en Medios o eliminar el clip y sus vínculos en la línea de tiempo |
 | Ctrl + Z, Ctrl + Y | Deshacer y rehacer |
 | Ctrl + I, Ctrl + S | Importar y guardar |
 | Ctrl + W | Cerrar el proyecto o la edición rápida |
 | Ctrl + V, F | Pegar medios y extraer un fotograma |
-| Ctrl + rueda, Alt + arrastrar | Ampliar la línea de tiempo o mover sin imán |
+| Ctrl + rueda | Acercar o alejar la línea de tiempo |
+| Alt + arrastrar, Esc | Arrastrar sin imán o cancelar el arrastre |
 
 ## Compilar
 
