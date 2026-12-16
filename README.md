@@ -6,13 +6,14 @@
 
 Cleave es un editor sencillo de videos para Windows. Puedes recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
 
+**Idiomas compatibles** · Español latino (predeterminado) e inglés. Usa el globo **ES / EN** de la barra superior para cambiar de idioma.<br>
+**Supported languages** · Latin American Spanish (default) and English. Use the **ES / EN** globe in the top bar to switch languages.
+
 ![Cleave con un montaje de Helldivers 2 y pistas de títulos, video y audio](docs/images/editor.png)
 
 ## Uso
 
 Abre `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin título**, con el lienzo en blanco. Puedes editar y exportar sin crear un proyecto.
-
-**Idioma** · Usa el globo **ES / EN** junto a los atajos de teclado para cambiar entre español latino e inglés. Cleave recuerda tu elección en esta PC.
 
 1. Suelta archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
 2. Arrastra un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Suéltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
