@@ -1,4 +1,5 @@
 import {
+  Save,
   createElement,
   HardDrive,
   Trash2,
@@ -49,6 +50,7 @@ import {
 } from 'lucide'
 
 const icons = {
+  Save,
   HardDrive,
   Trash2,
   Camera,

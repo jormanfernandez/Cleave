@@ -4,16 +4,17 @@
 
 ## Primer montaje
 
-1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Hacé clic en el nombre de la barra superior para cambiarlo.
+1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Siempre empezás con **Sin título** en blanco. Si querés retomar un montaje, abrilo desde **Proyectos**.
 2. Elegí **Importar archivos**. El primer medio entra en la línea de tiempo si está vacía. Podés arrastrar el resto de la biblioteca, insertarlo donde está el cabezal o añadirlo al final.
 3. Seleccioná un clip y arrastrá sus bordes para ajustar la duración. En **Clip → Tiempo** podés escribir segundos o `hh:mm:ss.mmm`. Cambiar el inicio de origen conserva la posición del clip en el montaje.
-4. Para un video vertical, en **Clip → Recorte → Editar encuadre** elegí **9:16**, desplazá el área y aplicá el cambio. La casilla inferior permite usar esa proporción para todo el proyecto. También podés cambiar solo el lienzo en **Proyecto**, elegir **Rellenar** en cada clip y centrarlo arrastrando sobre la vista previa.
+4. Para un video vertical, en **Clip → Recorte → Editar encuadre** elegí **9:16**, desplazá el área y aplicá el cambio. La casilla inferior permite usar esa proporción para todo el montaje. También podés cambiar solo el lienzo en **Montaje**, elegir **Rellenar** en cada clip y centrarlo arrastrando sobre la vista previa.
 5. Agregá texto con **T**. Editá su contenido, fondo, tamaño y color y arrastralo en el monitor. Si superponés medios, la pista de arriba se ve por delante. Los huecos quedan negros y las pistas silenciadas u ocultas no se mezclan.
-6. Usá la ganancia en cada clip de audio, el control de la pista y el volumen general en **Proyecto**. El MP4 final lleva una mezcla AAC estéreo de 48 kHz. Cada stream de audio importado tiene su propia pista. Un stream multicanal se mezcla en estéreo.
+6. Usá la ganancia en cada clip de audio, el control de la pista y el volumen general en **Montaje**. El MP4 final lleva una mezcla AAC estéreo de 48 kHz. Cada stream de audio importado tiene su propia pista. Un stream multicanal se mezcla en estéreo.
 7. En **Exportar** revisá las dimensiones y el tamaño estimado, y elegí un archivo nuevo. Si se cancela, se descartan los temporales.
 
 ## Edición directa
 
+- Hacé **clic derecho en un archivo de Medios** para insertarlo, ubicar su primer clip, mostrarlo en el Explorador o quitarlo. Si ya se usa, Cleave pide confirmación para quitar también sus clips de video y audio. Primero desbloqueá las pistas afectadas. **Ctrl + Z** recupera el medio y sus clips. El original queda en el disco.
 - Hacé **clic derecho** en la vista previa o sobre un clip para ver acciones rápidas. En la vista previa, Dividir corta en el cabezal. En la línea de tiempo, corta en el lugar del clic. En video e imágenes también podés seleccionar filtros de color y desenfoque.
 - Seleccioná la imagen o el video en la vista previa. En **Tamaño**, arrastrá un borde para cambiar un eje o una esquina para conservar la proporción. Mayús permite cambiar los dos ejes libremente desde una esquina. También podés escribir el ancho y el alto en píxeles en el panel **Clip**. Esas medidas corresponden al lienzo de origen y se escalan en la exportación.
 - Cambiá a **Recortar** para ajustar la parte visible con los mismos controles. El recorte directo mantiene la escala de la imagen. El botón **Editar encuadre** conserva los formatos predefinidos y permite cambiar la proporción de todo el proyecto.
@@ -26,12 +27,14 @@ Para unir dos fragmentos deben ser contiguos en el material de origen y conserva
 
 ## Proyectos y archivos
 
-- **Proyectos** permite crear y reabrir montajes. La pestaña **Notas** se guarda con el proyecto. Al abrir Cleave se recupera el último proyecto modificado.
+- Podés editar y exportar desde **Sin título** sin crear un archivo de proyecto. Elegí **Guardar** o **Ctrl + S** para darle un nombre y conservar el montaje y las notas. Después usá el mismo botón o atajo para guardar cada vez que quieras. Podés cambiar el nombre en la barra superior.
+- **Cerrar proyecto** o **Ctrl + W** vuelve a una edición vacía. Con cambios pendientes podés guardar, salir sin guardar o cancelar. Lo mismo ocurre al cambiar de proyecto o salir de la ventana de Cleave. Si falla el guardado, el montaje queda abierto.
+- En **Proyectos**, la papelera de cada fila elimina ese proyecto. **Eliminar todos** afecta solo a los proyectos de la lista confirmada. Ambas opciones borran el montaje y sus notas de forma permanente. Se conservan los originales, los medios guardados y las exportaciones.
 - Los archivos `.cleave` son JSON en `%LOCALAPPDATA%\Cleave\Proyectos`. Guardan rutas y decisiones de edición. Conservá los originales en su ubicación. Si movés un original, devolvelo a la ruta indicada antes de exportar.
-- Para archivos copiados desde el Explorador, Cleave compara la lista, los nombres y los tamaños antes de usar las rutas originales. Si no puede identificarlos, guarda una copia local. Las copias, capturas pegadas y fotogramas se conservan en `%LOCALAPPDATA%\Cleave\Medios`. Deshacer una inserción conserva esos archivos para poder rehacerla y abrir otros proyectos que los usen.
+- Al pegar archivos del Explorador, Cleave compara los nombres y tamaños para reutilizar los originales. Si no los identifica, crea una copia en `%LOCALAPPDATA%\Cleave\Medios`. Las copias, capturas pegadas y fotogramas nuevos son temporales hasta que guardás un proyecto que los incluya. Si solo querés conservar una captura, usá **Guardar PNG** antes de descartar la edición.
 - Los originales se leen localmente. Los videos compatibles se reproducen por rangos. Para material incompatible puede hacer falta una copia temporal de vista previa o una extracción de audio. La exportación usa los originales.
 - Las formas de onda se dibujan al ver hasta tres minutos de un clip. Acercá el zoom en tomas largas. La miniatura identifica el archivo de origen.
-- El ejecutable necesita `bin\ffmpeg.exe`, `bin\ffprobe.exe` y Edge. Las herramientas de compilación son prescindibles para ejecutar la aplicación.
+- Conservá `bin` con FFmpeg, FFprobe y el cargador de WebView2 junto al ejecutable. Si el entorno WebView2 no está disponible, la aplicación intenta abrirse con Edge. En ese modo, la X de Windows muestra el aviso genérico del navegador. Usá **Cerrar proyecto** para elegir si guardás los cambios.
 
 ## Espacio en disco
 
@@ -41,7 +44,7 @@ Abrí **Almacenamiento local** desde el ícono de disco y elegí **Limpiar cach�
 | --- | --- |
 | `preview-*` con miniaturas, video compatible y audio temporal | Al cerrar la sesión del motor o al limpiar. Hay un presupuesto de 1 GiB por sesión. Si hace falta espacio, salen primero los archivos que llevan más tiempo sin usarse. |
 | `fallos-v1.log` | Al limpiar, al superar 64 KiB o al detectar 14 días sin actividad durante el mantenimiento. Solo registra fallos no controlados con hora, versión y categoría. |
-| `Proyectos` y `Medios` | Se conservan. Los medios pegados y las capturas pueden ser las únicas copias existentes. |
+| `Proyectos` y `Medios` | La limpieza de caché los conserva. Al cerrar la edición, se quitan las copias temporales que nunca guardaste. |
 | `Ventana` | El perfil de Cleave lo administra Edge. El panel muestra su tamaño por separado. |
 
 El límite de 1 GiB se aplica a vistas previas. Para exportar, reservá espacio adicional junto al destino para el MP4 y los segmentos temporales del montaje. La limpieza conserva los originales y las exportaciones.

@@ -28,8 +28,9 @@ fn editor() -> Option<Editor> {
     let n = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
     let title = String::from_utf16_lossy(&title[..len as usize]);
     let class = String::from_utf16_lossy(&class[..n as usize]);
-    (class.starts_with("Chrome_WidgetWin_") && title.ends_with(" — Cleave"))
-        .then_some(Editor(handle))
+    ((class.starts_with("Chrome_WidgetWin_") || class == "CleaveEditor")
+        && title.ends_with(" — Cleave"))
+    .then_some(Editor(handle))
 }
 
 // Only examine the picker thread's windows, never a different app's dialogs.

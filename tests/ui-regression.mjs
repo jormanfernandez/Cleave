@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { insert, project, uid } from '../web/timeline.mjs'
+import { DRAFT_ID, insert, project, uid } from '../web/timeline.mjs'
 
 // Serve the actual UI entirely in memory and control when each simulated disk request completes.
 const bundle = await build({ entryPoints: ['web/app.ts'], bundle: true, write: false })
@@ -32,7 +32,7 @@ try {
     ({ original, other }) => {
       window.saves = []
       window.activations = []
-      window.hold = location.search ? 'open' : ''
+      window.hold = ''
       window.fetch = async (url, options) => {
         const op = url.split('/').at(-1)
         const body = JSON.parse(options.body)
@@ -58,16 +58,29 @@ try {
   )
 
   const url = 'http://127.0.0.1:43985/'
-  await page.goto(url + '?delay')
-  await pending()
+  await page.goto(url)
+  assert.equal(await page.inputValue('#name'), 'Sin título')
+  assert.equal(await page.textContent('#saved'), 'Edición rápida')
   await page.click('#tabNotes')
   await page.fill('#notes', 'Antes de la apertura')
-  await release()
+  await page.waitForTimeout(550)
+  await page.click('#projects')
+  await page.click('[data-id="' + original.id + '"]')
+  await page.click('#cancelAction')
+  await page.click('#close')
+  assert.deepEqual(await saves(), [])
+  assert.equal(await page.inputValue('#notes'), 'Antes de la apertura')
+  await page.keyboard.press('Control+s')
+  await page.fill('#saveName', 'Sin título')
+  await page.click('#saveAs .primary')
   await saved()
   assert.equal((await saves())[0].notes, 'Antes de la apertura')
   assert.notEqual((await saves())[0].id, original.id)
+  assert.notEqual((await saves())[0].id, DRAFT_ID)
 
   await page.goto(url)
+  await page.click('#projects')
+  await page.click('[data-id="' + original.id + '"]')
   await saved()
   for (const width of [780, 1011, 1440]) {
     await page.setViewportSize({ width, height: 900 })
@@ -93,12 +106,21 @@ try {
   await page.click('#close')
   await release()
   assert.equal(await page.inputValue('#name'), original.name)
-  assert.deepEqual(await page.evaluate(() => window.activations), [{ id: original.id, token: original.id }])
+  assert.deepEqual(await page.evaluate(() => window.activations), [
+    { id: DRAFT_ID, token: '' },
+    { id: original.id, token: original.id },
+  ])
 
   await page.click('.tr-clip')
   await page.fill('#caption', 'Título guardado')
   const box = await page.locator('#screen').boundingBox()
   await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.78)
+  await page.waitForTimeout(550)
+  assert.deepEqual(await saves(), [])
+  await page.click('#projects')
+  await page.click('#close')
+  assert.deepEqual(await saves(), [])
+  await page.click('#saveProject')
   await saved()
   assert.equal((await saves())[0].clips[0].text, 'Título guardado')
   assert.equal(await page.isEnabled('#undo'), true)
@@ -123,11 +145,13 @@ try {
   assert.equal(await page.inputValue('#name'), copy.name)
   assert.match(await page.innerText('#toast'), /copia/)
   await page.click('#undo')
+  await page.click('#saveProject')
   await saved()
   assert.equal((await saves()).at(-1).id, copy.id)
 
   const node = await page.locator('.tr-clip').elementHandle()
   await page.click('[data-tool="marker"]')
+  await page.click('#saveProject')
   await saved()
   assert.deepEqual((await saves()).at(-1).markers, [0])
   assert.equal(await node.evaluate((el) => el.isConnected), true)

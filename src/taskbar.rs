@@ -59,6 +59,16 @@ fn configure(store: &IPropertyStore, exe: &str) -> Result<()> {
     unsafe { store.Commit() }
 }
 
+pub fn attach_native(hwnd: HWND) {
+    let Ok(exe) = env::current_exe() else { return };
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("Cleave.Editor"));
+        if let Ok(store) = SHGetPropertyStoreForWindow::<_, IPropertyStore>(hwnd) {
+            let _ = configure(&store, &exe.to_string_lossy());
+        }
+    }
+}
+
 struct WindowSearch {
     process: u32,
     suffix: String,

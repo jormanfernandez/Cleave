@@ -1,4 +1,9 @@
 import {
+  ArrowRightToLine,
+  FolderOpen,
+  ListPlus,
+  PlusCircle,
+  LocateFixed,
   ArrowLeft,
   Bookmark,
   Camera,
@@ -22,9 +27,10 @@ import {
 import { clock, html } from './common'
 import { activeVisuals } from './handles'
 import * as T from './timeline.mjs'
-import type { Clip, Project, Track } from './types'
+import type { Asset, Clip, Project, Track } from './types'
 
 export interface QuickHost {
+  mediaAction: (key: string, asset?: Asset) => void
   project: () => Project
   selected: () => string
   time: () => number
@@ -189,6 +195,21 @@ function heading(p: Project, c: Clip | undefined, time: number) {
   return `<div class="quick-heading"><b>${html(name)}</b>${state}<time>${clock(time)}</time></div>`
 }
 
+function mediaItems(p: Project, asset?: Asset) {
+  if (!asset) return item('import', PlusCircle, 'Importar archivos…', true, 'Ctrl + I')
+  const used = p.clips.some((c) => c.asset === asset.id)
+  return (
+    `<div class="quick-heading"><b>${html(asset.name)}</b></div>` +
+    item('insert', PlusCircle, 'Insertar en el cabezal') +
+    item('append', ArrowRightToLine, 'Agregar al final') +
+    item('new-track', ListPlus, 'Insertar en pista nueva') +
+    item('locate', LocateFixed, 'Ir al primer clip', used) +
+    separator +
+    item('media-folder', FolderOpen, 'Mostrar en carpeta') +
+    item('remove-media', Trash2, 'Quitar de Medios' + (used ? '…' : ''), true, 'Supr')
+  )
+}
+
 function position(menu: HTMLElement, x: number, y: number) {
   menu.style.left = T.clamp(x + 3, 6, innerWidth - menu.offsetWidth - 6) + 'px'
   menu.style.top = T.clamp(y + 3, 6, innerHeight - menu.offsetHeight - 6) + 'px'
@@ -247,19 +268,23 @@ export function bindQuickMenu(host: QuickHost) {
     const node = e.target as HTMLElement
     if (node.closest('input, textarea, select') || node.isContentEditable) return
     const lane = node.closest('.tr-lane')
-    if (!lane && !stage.contains(node)) return
+    const library = node.closest<HTMLElement>('#media')
+    if (!lane && !stage.contains(node) && !library) return
     e.preventDefault()
+    if (library) host.pause()
+    const card = node.closest<HTMLElement>('.asset')
     const clipNode = node.closest<HTMLElement>('.tr-clip[data-clip]')
-    const c = selectTarget(host, e, lane, clipNode)
+    const c = library ? undefined : selectTarget(host, e, lane, clipNode)
     const p = host.project()
+    const asset = card && p.assets.find((a) => a.id === card.dataset.asset)
     left = scroll?.scrollLeft ?? 0
     top = scroll?.scrollTop ?? 0
-    const origin = clipNode ?? stage
+    const origin = card ?? library ?? clipNode ?? stage
     const rect = origin.getBoundingClientRect()
     const x = e.button === 2 ? e.clientX : rect.left + rect.width / 2
     const y = e.button === 2 ? e.clientY : rect.top + rect.height / 2
-    const title = heading(p, c, host.time())
-    const main = actions(p, c, host.time())
+    const title = library ? '' : heading(p, c, host.time())
+    const main = library ? mediaItems(p, asset ?? undefined) : actions(p, c, host.time())
     let filtering = false
     function show(filters: boolean, focus = '') {
       filtering = filters
@@ -279,12 +304,19 @@ export function bindQuickMenu(host: QuickHost) {
       if (key === 'filters') return show(true)
       if (key === 'back') return show(false, 'filters')
       dismiss()
-      if (host.project() !== p || host.selected() !== (c?.id ?? '')) return
+      if (host.project() !== p) return
+      if (library) return host.mediaAction(key, asset ?? undefined)
+      if (host.selected() !== (c?.id ?? '')) return
       if (filtering && c) applyEffect(host, c, key)
       else host.action(key)
     }
     menu.onkeydown = (event) => {
       event.stopPropagation()
+      if (asset && event.key === 'Delete' && !event.repeat) {
+        event.preventDefault()
+        menu.querySelector<HTMLButtonElement>('[data-quick="remove-media"]')?.click()
+        return
+      }
       if (event.key === 'Escape') dismiss()
       else if (event.key === 'ArrowLeft' && filtering) show(false, 'filters')
       else if (event.key === 'ArrowRight' && (event.target as HTMLElement).dataset.quick === 'filters')

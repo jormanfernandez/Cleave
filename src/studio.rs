@@ -73,12 +73,12 @@ impl Studio {
     }
     pub fn upload(&self, name: &str, len: usize, input: &mut dyn Read) -> Result<Asset> {
         let asset = ingest::upload(&self.bin, &self.media_dir, name, len, input)?;
-        self.register(asset)
+        self.register_generated(asset)
     }
     fn frame(&self, req: ingest::Frame) -> Result<Value> {
         let source = self.asset(&req.id)?;
         let image = ingest::frame(&self.bin, &self.media_dir, &source, req.time)?;
-        Ok(json!(self.register(image)?))
+        Ok(json!(self.register_generated(image)?))
     }
     fn save_frame(&self, req: ingest::SaveFrame) -> Result<Value> {
         let asset = self.asset(&req.id)?;
@@ -135,6 +135,7 @@ impl Studio {
                 Ok(json!(true))
             }
             "list" => self.library(),
+            "delete-projects" => self.delete_projects(serde_json::from_slice(body)?),
             "open" => self.open(&serde_json::from_slice::<String>(body)?),
             "activate" => self.activate(serde_json::from_slice(body)?),
             "save" => self.save(projects::decode(body)?),
@@ -170,9 +171,17 @@ impl Studio {
                 Ok(json!(true))
             }
             "ping" => Ok(json!(true)),
-            "folder" => {
-                let path = PathBuf::from(&self.job.lock().unwrap().output);
-                ensure!(path.is_file(), "No se encontró el MP4");
+            "folder" | "media-folder" => {
+                let path = if path == "media-folder" {
+                    let asset = self.asset(&serde_json::from_slice::<String>(body)?)?;
+                    let path = PathBuf::from(asset.path);
+                    local_source(&path)?.context("No se encontró el archivo original")?;
+                    path
+                } else {
+                    let path = PathBuf::from(&self.job.lock().unwrap().output);
+                    ensure!(path.is_file(), "No se encontró el MP4");
+                    path
+                };
                 std::process::Command::new("explorer.exe")
                     .arg(format!("/select,{}", path.display()))
                     .spawn()?;

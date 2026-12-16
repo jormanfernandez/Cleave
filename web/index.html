@@ -15,13 +15,14 @@
     <header class="top">
       <div class="brand">Cleave</div>
       <span class="divider"></span>
-      <button id="projects" title="Abrir o crear proyecto">
+      <button id="projects" title="Administrar proyectos y empezar una edición rápida">
         <i data-i="FolderOpen"></i>Proyectos<i data-i="ChevronDown"></i>
       </button>
       <div class="name">
-        <input id="name" aria-label="Nombre del proyecto" maxlength="120" autocomplete="off" /><small
-          id="saved"
-        ></small>
+        <input id="name" aria-label="Nombre del proyecto" maxlength="120" autocomplete="off" />
+        <small id="saved" role="status"></small>
+        <button id="saveProject" title="Guardar proyecto (Ctrl + S)"><i data-i="Save"></i><span>Guardar</span></button>
+        <button id="closeProject" title="Cerrar proyecto (Ctrl + W)" hidden><i data-i="X"></i></button>
       </div>
       <div class="grow"></div>
       <button id="undo" title="Deshacer (Ctrl + Z)"><i data-i="Undo2"></i></button>
@@ -51,7 +52,7 @@
             placeholder="Anotá ideas, tiempos o cambios para este proyecto…"
             aria-label="Notas del proyecto"
           ></textarea
-          ><small>Se guardan con el proyecto</small>
+          ><small id="notesHint">Se guardan al crear un proyecto</small>
         </section>
       </aside>
       <section class="panel monitor">
@@ -112,7 +113,7 @@
       <aside class="panel inspector">
         <div class="tabs">
           <button id="tabClip"><i data-i="SlidersHorizontal"></i>Clip</button
-          ><button id="tabProject" class="active"><i data-i="Settings2"></i>Proyecto</button>
+          ><button id="tabProject" class="active"><i data-i="Settings2"></i>Montaje</button>
         </div>
         <div id="settings"></div>
       </aside>

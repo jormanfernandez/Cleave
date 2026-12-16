@@ -15,6 +15,8 @@ use uuid::Uuid;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ASSETS: usize = 4096;
 const MAX_CLIPS: usize = 20_000;
+// Shared with web/timeline.mjs. This ID is valid for editing and exporting only.
+const DRAFT_ID: &str = "00000000000000000000000000000000";
 
 fn safe_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -273,7 +275,7 @@ fn read_file(path: &Path) -> Result<(Project, u64)> {
     let p = decode(&bytes)?;
     validate(&p)?;
     ensure!(
-        path.file_stem() == Some(p.id.as_ref()),
+        p.id != DRAFT_ID && path.file_stem() == Some(p.id.as_ref()),
         "ID de archivo incorrecto"
     );
     Ok((p, revision(&bytes)))
@@ -292,6 +294,8 @@ struct Catalog {
     revision: Option<u64>,
     known: HashMap<String, Asset>,
     paths: HashMap<String, String>,
+    // Only files created by Cleave for a draft. Imported originals never enter this map.
+    temporary: HashMap<String, tempfile::TempPath>,
     bytes: usize,
 }
 
@@ -365,7 +369,10 @@ impl Registry {
 
     fn activate(&mut self, req: Activation) -> Result<()> {
         ensure!(safe_id(&req.id), "ID de proyecto inválido");
-        if self.active.id == req.id && (req.token.is_empty() || self.active.token == req.token) {
+        if req.id != DRAFT_ID
+            && self.active.id == req.id
+            && (req.token.is_empty() || self.active.token == req.token)
+        {
             return Ok(());
         }
         if req.token.is_empty() {
@@ -413,15 +420,22 @@ fn reload_orientation(a: &mut Asset, size: u64, probe: impl FnOnce() -> Result<A
     }
 }
 
+#[derive(Deserialize)]
+pub(super) struct Removal {
+    id: String,
+    revision: String,
+}
+
 fn summary(entry: &fs::DirEntry) -> Result<Value> {
-    let (p, _) = read_file(&entry.path())?;
+    let (p, rev) = read_file(&entry.path())?;
     let modified = entry
         .metadata()?
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
     Ok(
-        json!({"id":p.id,"name":p.name,"modified":modified,"count":p.assets.len(),"notes":p.notes.chars().take(140).collect::<String>()}),
+        json!({"id":p.id,"name":p.name,"modified":modified,"revision":format!("{rev:016x}"),
+            "count":p.assets.len(),"notes":p.notes.chars().take(140).collect::<String>()}),
     )
 }
 
@@ -441,6 +455,33 @@ impl Studio {
         }
         projects.sort_by_key(|x| std::cmp::Reverse(x["modified"].as_u64()));
         Ok(json!({"projects":projects,"errors":errors}))
+    }
+
+    pub(super) fn delete_projects(&self, selected: Vec<Removal>) -> Result<Value> {
+        ensure!(!selected.is_empty(), "Elegí al menos un proyecto");
+        let _lock = self.project_lock()?;
+        let mut ids = HashSet::new();
+        // Validate the entire confirmed selection before deleting any document.
+        // Projects created in another window after listing are never included.
+        for item in &selected {
+            ensure!(
+                item.id != DRAFT_ID && safe_id(&item.id) && ids.insert(&item.id),
+                "Selección de proyectos inválida"
+            );
+            let path = self.root.join(format!("{}.cleave", item.id));
+            let (_, rev) = read_file(&path).context("La lista cambió. Volvé a abrir Proyectos.")?;
+            ensure!(
+                format!("{rev:016x}") == item.revision,
+                "Un proyecto cambió en otra ventana. Revisá la lista antes de eliminarlo."
+            );
+        }
+        let mut deleted = Vec::new();
+        for item in &selected {
+            if fs::remove_file(self.root.join(format!("{}.cleave", item.id))).is_ok() {
+                deleted.push(&item.id);
+            }
+        }
+        Ok(json!({"deleted":deleted}))
     }
 
     pub(super) fn open(&self, id: &str) -> Result<Value> {
@@ -499,6 +540,21 @@ impl Studio {
         self.registry.lock().unwrap().register(asset)
     }
 
+    pub(super) fn register_generated(&self, asset: Asset) -> Result<Asset> {
+        let file = Path::new(&asset.path);
+        ensure!(
+            safe_id(&asset.id)
+                && file.parent() == Some(&self.media_dir)
+                && file.file_stem() == Some(asset.id.as_ref()),
+            "Medio generado inválido"
+        );
+        let pending = tempfile::TempPath::try_from_path(&asset.path)?;
+        let mut registry = self.registry.lock().unwrap();
+        let asset = registry.register(asset)?;
+        registry.active.temporary.insert(asset.id.clone(), pending);
+        Ok(asset)
+    }
+
     pub(super) fn import_one(&self, path: &Path) -> Result<Asset> {
         local_source(path)?.context("No se encontró el archivo")?;
         self.register(media::probe(&self.bin, path)?)
@@ -522,6 +578,10 @@ impl Studio {
     }
 
     pub(super) fn save(&self, mut p: Project) -> Result<Value> {
+        ensure!(
+            p.id != DRAFT_ID,
+            "Guardá la edición rápida como un proyecto nuevo"
+        );
         self.authorize(&mut p)?;
         let _lock = self.project_lock()?;
         let expected = self.registry.lock().unwrap().revision_for(&p.id);
@@ -534,6 +594,11 @@ impl Studio {
         }
         let saved = write_project(&p, &path, !conflict && expected.is_some())?;
         let mut registry = self.registry.lock().unwrap();
+        for a in &p.assets {
+            if let Some(mut path) = registry.active.temporary.remove(&a.id) {
+                path.disable_cleanup(true);
+            }
+        }
         registry.active.revision = Some(saved);
         registry.active.id = p.id.clone();
         Ok(if conflict {
@@ -588,6 +653,102 @@ mod tests {
             token: result["token"].as_str().unwrap().into(),
         })?;
         Ok(serde_json::from_value(result["project"].clone())?)
+    }
+
+    #[test]
+    fn draft_can_export_but_cannot_be_saved_opened_or_deleted() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = studio(dir.path())?;
+        let mut draft = project();
+        draft.id = DRAFT_ID.to_owned();
+        s.authorize(&mut draft)?;
+        assert!(s.save(draft.clone()).is_err());
+        assert_eq!(fs::read_dir(&s.root)?.count(), 0);
+        let path = s.root.join(format!("{DRAFT_ID}.cleave"));
+        fs::write(&path, serde_json::to_vec(&draft)?)?;
+        assert!(s.open(DRAFT_ID).is_err());
+        assert!(s.library()?["projects"].as_array().unwrap().is_empty());
+        for id in [DRAFT_ID, "../video.mp4", ""] {
+            let request = json!([{"id":id, "revision":"0000000000000000"}]);
+            assert!(s
+                .api("delete-projects", &serde_json::to_vec(&request)?)
+                .is_err());
+        }
+        assert!(path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_deletion_checks_revisions_and_only_removes_confirmed_documents() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = studio(dir.path())?;
+        let mut original = project();
+        original.name = "Sin título".to_owned();
+        let source = s.register(video(dir.path()))?;
+        fs::write(&source.path, b"content")?;
+        original.assets.push(source.clone());
+        s.save(original.clone())?;
+        let second = project();
+        s.save(second.clone())?;
+        let selection = |s: &Studio| -> Result<Vec<Removal>> {
+            Ok(serde_json::from_value(s.library()?["projects"].clone())?)
+        };
+        let stale = selection(&s)?;
+        let b = studio(dir.path())?;
+        let mut changed = open(&b, &second.id)?;
+        changed.notes = "Cambios posteriores".into();
+        b.save(changed)?;
+        assert!(s.delete_projects(stale).is_err());
+        let selected = selection(&s)?;
+        assert_eq!(selected.len(), 2);
+        let late = project();
+        b.save(late.clone())?;
+        let invalid = s.root.join("invalid.cleave");
+        fs::write(&invalid, b"not a project")?;
+        let result = s.delete_projects(selected)?;
+        assert_eq!(result["deleted"].as_array().unwrap().len(), 2);
+        assert_eq!(s.library()?["projects"][0]["id"], late.id);
+        assert!(invalid.exists());
+        assert_eq!(fs::read(source.path)?, b"content");
+        Ok(())
+    }
+
+    #[test]
+    fn closing_releases_only_unsaved_generated_files_and_resets_the_draft() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = studio(dir.path())?;
+        let reset = || {
+            s.activate(Activation {
+                id: DRAFT_ID.to_owned(),
+                token: String::new(),
+            })
+        };
+        reset()?;
+        fs::create_dir_all(&s.media_dir)?;
+        let make = || -> Result<Asset> {
+            let mut a = video(dir.path());
+            a.path = s
+                .media_dir
+                .join(format!("{}.mp4", a.id))
+                .to_string_lossy()
+                .into_owned();
+            fs::write(&a.path, b"content")?;
+            s.register_generated(a)
+        };
+        let temp = make()?;
+        reset()?;
+        assert!(!Path::new(&temp.path).exists());
+        assert!(s.asset(&temp.id).is_err());
+        let mut saved = project();
+        let keep = make()?;
+        saved.assets.push(keep.clone());
+        s.save(saved.clone())?;
+        let discard = make()?;
+        reset()?;
+        assert!(!Path::new(&discard.path).exists());
+        assert!(Path::new(&keep.path).exists());
+        assert_eq!(open(&s, &saved.id)?.assets[0].id, keep.id);
+        Ok(())
     }
 
     #[test]

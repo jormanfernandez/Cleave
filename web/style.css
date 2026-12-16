@@ -242,8 +242,10 @@ small,
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 680px);
 }
 #name {
+  width: auto;
   font-weight: 600;
   border-color: transparent;
   background: transparent;
@@ -258,8 +260,30 @@ small,
   background: var(--panel);
 }
 #saved {
+  white-space: nowrap;
   font-size: 11px;
   color: var(--quiet);
+}
+.name > button {
+  flex: none;
+}
+#saveProject {
+  font-size: 12px;
+  color: var(--accent-text);
+  background: var(--accent-surface);
+}
+#name:read-only {
+  pointer-events: none;
+}
+#saved.pending {
+  color: var(--accent-text);
+}
+#closeProject {
+  padding: 0 6px;
+}
+.asset:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 main {
   display: grid;
@@ -731,24 +755,59 @@ dialog p {
   background: var(--accent);
   transition: width 0.25s;
 }
+dialog:has(#create) {
+  width: 540px;
+}
+.project-actions,
 #create {
+  display: flex;
   gap: 9px;
-  margin-bottom: 24px;
+  margin-bottom: 12px;
+}
+.project-actions button {
+  flex: 1;
+}
+#create button,
+#saveAs button {
+  flex: none;
+}
+#create {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+button.danger {
+  color: #ffada0;
+}
+button.danger:enabled:hover {
+  background: #522629;
+  color: #ffd3cb;
+}
+.actions .danger {
+  border: 1px solid #874442;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.project-row [aria-current] {
+  background: var(--button);
 }
 .recents {
   max-height: 47vh;
   overflow: auto;
   margin-bottom: 14px;
 }
-.recents button {
-  width: 100%;
+.recents [data-id] {
+  flex: 1;
   height: auto;
   text-align: left;
   gap: 13px;
   justify-content: flex-start;
   white-space: normal;
   padding: 11px 10px;
-  border-top: 1px solid var(--line);
 }
 .recents button div {
   min-width: 0;
@@ -758,7 +817,7 @@ dialog p {
 .recents small {
   display: block;
 }
-.recents svg {
+.recents [data-id] svg {
   color: var(--accent-text);
 }
 .tip {
@@ -787,6 +846,11 @@ kbd {
   white-space: pre-line;
   pointer-events: none;
   overflow-wrap: anywhere;
+}
+@media (max-width: 1260px) {
+  #saveProject span {
+    display: none;
+  }
 }
 @media (max-width: 1150px) {
   main {
@@ -828,6 +892,7 @@ kbd {
     position: static;
     transform: none;
     flex: 1;
+    max-width: none;
   }
   .top .grow {
     display: none;

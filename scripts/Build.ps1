@@ -18,6 +18,16 @@ function Get-CleaveTool([string]$Url, [string]$File, [string]$Sha256) {
     }
 }
 function Install-CleaveMedia([string]$Downloads = '.local') {
+    $loader = 'bin/WebView2Loader.dll'
+    if (!(Test-Path -LiteralPath $loader)) {
+        $package = Join-Path $Downloads 'webview2.crate'
+        Get-CleaveTool 'https://static.crates.io/crates/webview2-com-sys/webview2-com-sys-0.34.0.crate' $package '7a82bce72db6e5ee83c68b5de1e2cd6ea195b9fbff91cb37df5884cbe3222df4'
+        tar.exe -xf $package -C bin --strip-components=2 'webview2-com-sys-0.34.0/x64/WebView2Loader.dll'
+        Assert-CleaveCommand 'WebView2'
+    }
+    if ((Get-FileHash -LiteralPath $loader -Algorithm SHA256).Hash -ne '462B36FD1BE6CA9F7563466A89E57C41EF4A4DEF3E0A84FA885D203AEA4A3AAF') {
+        throw "No se pudo verificar $loader"
+    }
     if (!(Test-Path bin/ffmpeg.exe) -and !(Test-Path bin/ffprobe.exe)) {
         $zip = Join-Path $Downloads 'ffmpeg.zip'
         Get-CleaveTool 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' $zip 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
@@ -122,6 +132,12 @@ try {
     Write-Output "Listo en $root\Cleave.exe"
 } finally {
     Pop-Location
-    foreach ($key in $vars) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
+    foreach ($key in $vars) {
+        if ($null -eq $saved[$key]) {
+            [Environment]::SetEnvironmentVariable($key, [NullString]::Value, 'Process')
+        } else {
+            [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')
+        }
+    }
     if ($scratch) { Remove-CleaveWorkspace $scratch }
 }

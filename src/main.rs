@@ -10,6 +10,8 @@ mod storage;
 mod studio;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(windows)]
+mod window;
 mod worker;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -155,14 +157,23 @@ impl Drop for Permit {
         self.0.fetch_sub(1, Ordering::Release);
     }
 }
-fn serve(server: Server, studio: Arc<Studio>, prefix: String, host: String) -> Result<()> {
+fn serve(
+    server: Server,
+    studio: Arc<Studio>,
+    prefix: String,
+    host: String,
+    native: Option<thread::JoinHandle<()>>,
+) -> Result<()> {
     let active = Arc::new(AtomicUsize::new(0));
     let mut last = Instant::now();
     let origin = format!("http://{host}");
     thread::scope(|scope| -> Result<()> {
         loop {
-            let Some(req) = server.recv_timeout(Duration::from_secs(2))? else {
-                if last.elapsed() > Duration::from_secs(110) && !studio.busy() {
+            if native.as_ref().is_some_and(|window| window.is_finished()) && !studio.busy() {
+                break;
+            }
+            let Some(req) = server.recv_timeout(Duration::from_millis(500))? else {
+                if native.is_none() && last.elapsed() > Duration::from_secs(110) && !studio.busy() {
                     break;
                 }
                 continue;
@@ -261,12 +272,21 @@ fn run() -> Result<()> {
     let host = server.server_addr().to_string();
     let prefix = format!("/{}/", uuid::Uuid::new_v4().simple());
     let url = format!("http://{host}{prefix}");
-    if env::args().any(|a| a == "--server") {
-        println!("{url}")
+    let server_only = env::args().any(|a| a == "--server");
+    #[cfg(windows)]
+    let native = if server_only {
+        None
     } else {
+        window::launch(&url, &home, &studio.bin)
+    };
+    #[cfg(not(windows))]
+    let native = None;
+    if server_only {
+        println!("{url}")
+    } else if native.is_none() {
         launch(&url, &home)?
     }
-    serve(server, studio, prefix, host)
+    serve(server, studio, prefix, host, native)
 }
 fn main() {
     if let Err(e) = run() {

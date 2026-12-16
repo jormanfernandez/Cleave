@@ -19,6 +19,27 @@ function sample() {
   return { a, c, p }
 }
 
+test('draft identity does not depend on the project name and never reuses state', () => {
+  const p = T.draft()
+  T.insert(p, null, 0)
+  assert.equal(p.id, T.DRAFT_ID)
+  assert.notEqual(T.project(p.name).id, p.id)
+  assert.equal(T.draft().clips.length, 0)
+})
+test('removing a source handles split and unlinked streams atomically and protects locked tracks', () => {
+  const { p, c, a } = sample()
+  T.split(p, c, 2, true)
+  const title = T.insert(p, null, 1)
+  p.tracks.at(-1).locked = true
+  const copy = structuredClone(p)
+  assert.throws(() => T.removeAsset(p, a.id), /Desbloqueá/)
+  assert.deepEqual(p, copy)
+  p.tracks.at(-1).locked = false
+  T.removeAsset(p, a.id)
+  assert.deepEqual(p.assets, [])
+  assert.deepEqual(p.clips, [title])
+  T.validate(p)
+})
 test('ReLive creates a linked picture and two independently controllable channels', () => {
   const { p, c } = sample()
   assert.equal(T.linked(p, c).length, 3)

@@ -37,6 +37,17 @@ export function dimensions(p, resolution = 0) {
 }
 /** @param {Kind} kind @param {string} name @returns {Track} */
 const channel = (kind, name) => ({ id: uid(), kind, name, gain: 1, muted: false, locked: false })
+// Never persisted. A named project always gets a fresh ID, even if its name is "Sin título".
+export const DRAFT_ID = '0'.repeat(32)
+export const draft = () => ({ ...project('Sin título'), id: DRAFT_ID })
+
+/** @param {Project} p @param {string} id */
+export function removeAsset(p, id) {
+  if (!p.assets.some((a) => a.id === id)) throw Error('El medio ya no está en la biblioteca')
+  unlocked(p, p.clips.filter((c) => c.asset === id))
+  p.clips = p.clips.filter((c) => c.asset !== id)
+  p.assets = p.assets.filter((a) => a.id !== id)
+}
 /** @param {string} name @returns {Project} */
 export function project(name) {
   return {

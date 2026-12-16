@@ -14,6 +14,7 @@ import {
 import { resolve, join, dirname, basename } from 'node:path'
 import assert from 'node:assert/strict'
 import { testDirect } from './direct.mjs'
+import { testLibrary } from './library.mjs'
 
 mkdirSync('.local', { recursive: true })
 const dir = mkdtempSync(resolve('.local', 'ui-'))
@@ -158,12 +159,7 @@ try {
   await shot('portrait')
   await click('#tabNotes')
   await page.fill('#notes', 'Nota de prueba')
-  await page.locator('#notes').press('Control+s')
-  await page.waitForFunction(() => document.getElementById('saved').textContent === 'Guardado')
-  await page.reload()
-  await page.locator('.tr-text .tr-clip').first().waitFor()
-  assert.equal(await page.inputValue('#notes'), 'Nota de prueba')
-  assert.equal(await page.locator('.tr-clip').count(), 4)
+  assert.deepEqual(readdirSync(join(dir, 'Proyectos')), [])
   await click('#export')
   await page.selectOption('#resolution', '720')
   await page.waitForFunction(() => document.getElementById('estimate').textContent.includes('720 × 1280'))
@@ -187,6 +183,19 @@ try {
     'bytes',
   )
   await click('#done')
+  assert.deepEqual(readdirSync(join(dir, 'Proyectos')), [])
+  await page.locator('#notes').press('Control+s')
+  assert.equal(await page.inputValue('#saveName'), basename(source).replace(/\.[^.]+$/, ''))
+  await page.fill('#saveName', 'Montaje de prueba')
+  await click('#saveAs .primary')
+  await page.waitForFunction(() => document.getElementById('saved').textContent === 'Guardado')
+  await page.reload()
+  await page.locator('#start').waitFor()
+  await click('#projects')
+  await click('.recents [data-id]')
+  await page.locator('.tr-text .tr-clip').first().waitFor()
+  assert.equal(await page.inputValue('#notes'), 'Nota de prueba')
+  assert.equal(await page.locator('.tr-clip').count(), 4)
   await page.locator('.asset .append').nth(2).click()
   await page.waitForFunction(() => document.getElementById('duration').textContent === '00:00:08.000')
   await page.setViewportSize({ width: 1100, height: 680 })
@@ -195,6 +204,8 @@ try {
   await click('#projects')
   await page.fill('#newName', 'Nuevo proyecto')
   await click('#create button')
+  await click('#confirmAction')
+  await page.locator('#dialog').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.asset').count(), 0)
   await click('#projects')
   await page.locator('.recents button').filter({ hasText: 'Nota de prueba' }).click()
@@ -229,6 +240,7 @@ try {
   assert.equal(after.projects, before.projects)
   assert.equal(after.media, before.media)
   await click('#storageDone')
+  await testLibrary({ page, dir, click, shot, output })
   assert.equal(statSync(source).mtimeMs, original.mtimeMs)
   assert.deepEqual(errors, [])
   passed = true

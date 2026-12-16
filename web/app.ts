@@ -8,6 +8,7 @@ import { bindQuickMenu } from './quick'
 import { extractFrame, onPaste, savePngButton, type Batch } from './transfer'
 import { cropEditor } from './crop'
 import { Projects } from './projects'
+import { confirmAction } from './projectDialog'
 import { bindStorage } from './storage'
 import { exporting, showExport } from './export'
 import {
@@ -27,7 +28,7 @@ import {
   videoRate,
 } from './common'
 
-let p = T.project('Sin título')
+let p = T.draft()
 let selected = '',
   time = 0
 let recentAssets = ''
@@ -85,6 +86,7 @@ function select(id: string) {
 }
 function load(project: Project) {
   preview.pause()
+  preview.clearCache()
   p = project
   selected = ''
   time = 0
@@ -193,7 +195,7 @@ function render() {
   $('empty').querySelector('h1')!.textContent = p.assets.length ? 'Agregá un clip' : 'Empezá tu montaje'
   $('empty').querySelector('p')!.textContent = p.assets.length
     ? 'Arrastrá un medio a la línea de tiempo o hacé doble clic.'
-    : 'El primer archivo se agrega a la línea de tiempo.'
+    : projects.draft ? 'Editá y exportá sin guardar. Ctrl + S crea un proyecto.' : 'El primer archivo se agrega a la línea de tiempo.'
   $('start').hidden = !!p.assets.length
   $('spec').textContent = T.dimensions(p).join(' × ') + '  ·  ' + videoRate(T.fps(p))
   $('ratio').querySelector('span')!.textContent = ratioLabel(p.ratio)
@@ -221,10 +223,22 @@ function renderMedia() {
     : 'MP4, MOV, MKV, imágenes y audio'
   $('assets').innerHTML = n
     ? ''
-    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Importá videos, imágenes o audio para este proyecto.</small></div>`
+    : `<div class="no-media">${icon('Files')}<b>Biblioteca vacía</b><small>Importá videos, imágenes o audio para empezar.</small></div>`
   for (const a of p.assets) {
     const card = document.createElement('article')
     card.className = 'asset'
+    card.dataset.asset = a.id
+    card.tabIndex = 0
+    card.setAttribute('aria-haspopup', 'menu')
+    card.setAttribute('aria-label', a.name)
+    card.onkeydown = (e) => {
+      if (e.target !== card || e.repeat) return
+      if (e.key === 'Enter') add(a, T.length(p))
+      else if (e.key === 'Delete') removeMedia(a)
+      else return
+      e.stopPropagation()
+      e.preventDefault()
+    }
     card.draggable = true
     card.title =
       a.path +
@@ -256,10 +270,43 @@ function renderMedia() {
     $('assets').append(card)
   }
 }
-function add(a: Asset | null, start: number) {
+function removeMedia(a: Asset) {
+  preview.pause()
+  const clips = p.clips.filter((c) => c.asset === a.id)
+  if (clips.some((c) => T.track(p, c).locked))
+    return notify('Desbloqueá las pistas que usan este archivo antes de quitarlo.')
+  const remove = () => {
+    dialog.close()
+    edit(() => T.removeAsset(p, a.id))
+    if (!p.assets.includes(a)) {
+      seek(Math.min(time, T.length(p)))
+      notify('Medio quitado. Ctrl + Z para deshacer.')
+    }
+  }
+  if (!clips.length) return remove()
+  const target = clips.length === 1 ? 'el clip que lo usa' : `los ${clips.length} clips que lo usan`
+  confirmAction('Quitar de Medios', `Se quitará “${a.name}” de la biblioteca junto con ${target}. El archivo original seguirá en el disco.`, 'Quitar de Medios', remove)
+}
+function mediaAction(key: string, a?: Asset) {
+  if (key === 'import') return button('import').click()
+  if (!a || !p.assets.includes(a)) return
+  if (key === 'remove-media') return removeMedia(a)
+  if (key === 'media-folder') return void api('media-folder', a.id).catch(notify)
+  if (key === 'locate') {
+    const first = p.clips.filter((c) => c.asset === a.id).sort((a, b) => a.start - b.start)[0]
+    if (first) {
+      seek(first.start)
+      select(first.id)
+    }
+    return
+  }
+  if (key === 'new-track') return add(a, T.frame(p, time), true)
+  if (key === 'insert' || key === 'append') add(a, key === 'insert' ? T.frame(p, time) : T.length(p))
+}
+function add(a: Asset | null, start: number, separate = false) {
   preview.pause()
   edit(() => {
-    selected = T.insert(p, a, start).id
+    selected = T.insert(p, a, start, '', separate).id
   })
   if (selected) {
     seek(start)
@@ -307,7 +354,6 @@ function includeMedia(assets: Asset[], paste: boolean, start: number) {
         cursor = T.end(added)
       }
     }
-    if (empty && p.name === 'Sin título') p.name = assets[0].name.replace(/\.[^.]+$/, '')
     if (inserted) selected = inserted
   })
   mediaTab(true)
@@ -433,6 +479,7 @@ function help() {
     ['Supr', 'Eliminar la selección y sus vínculos'],
     ['Ctrl + Z  /  Y', 'Deshacer o rehacer'],
     ['Ctrl + I  /  S', 'Importar o guardar'],
+    ['Ctrl + W', 'Cerrar proyecto o edición rápida'],
     ['Ctrl + rueda', 'Ampliar la línea de tiempo'],
     ['Alt + arrastrar', 'Mover sin imán'],
   ]
@@ -445,6 +492,12 @@ function help() {
 function keyboard(e: KeyboardEvent) {
   if (dialog.open) return
   const key = e.key.toLowerCase()
+  if (e.ctrlKey && key === 'w') {
+    e.preventDefault()
+    if (e.target instanceof HTMLElement) e.target.blur()
+    if (!e.repeat) button('closeProject').click()
+    return
+  }
   const field =
     e.target instanceof HTMLInputElement ||
     e.target instanceof HTMLTextAreaElement ||
@@ -453,7 +506,7 @@ function keyboard(e: KeyboardEvent) {
   if (e.ctrlKey && key === 's') {
     e.preventDefault()
     if (field) (e.target as HTMLElement).blur()
-    void projects.flush().catch(notify)
+    if (!e.repeat) saveProject()
     return
   }
   if (field) {
@@ -484,6 +537,16 @@ function keyboard(e: KeyboardEvent) {
   else action(op)
 }
 
+function canNavigate() {
+  if (!capturing && !button('import').disabled) return true
+  notify('Esperá a que termine de agregarse el medio.')
+  return false
+}
+function saveProject() {
+  if (!canNavigate()) return
+  if (projects.draft) preview.pause()
+  projects.requestSave()
+}
 function controls() {
   bindStorage(
     () => preview.pause(),
@@ -491,6 +554,7 @@ function controls() {
   )
   bindQuickMenu({
     project: current,
+    mediaAction,
     selected: () => selected,
     time: () => time,
     select,
@@ -512,16 +576,27 @@ function controls() {
   }
   input('name').onchange = () => {
     const name = input('name').value.trim() || p.name
+    if (projects.draft || name === p.name) {
+      input('name').value = p.name
+      return
+    }
     edit(() => (p.name = name))
   }
   $('start').onclick = $('import').onclick = () => void ingest().catch(notify)
+  $('saveProject').onclick = saveProject
+  $('closeProject').onclick = () => {
+    if (!canNavigate()) return
+    preview.pause()
+    projects.closeProject()
+  }
   $('projects').onclick = () => {
+    if (!canNavigate()) return
     preview.pause()
     void projects.show().catch(notify)
   }
   $('close').onclick = () => dialog.close()
   dialog.oncancel = (e) => {
-    if (exporting()) e.preventDefault()
+    if (exporting() || projects.locked) e.preventDefault()
   }
   $('undo').onclick = () => action('undo')
   $('redo').onclick = () => action('redo')
@@ -531,7 +606,7 @@ function controls() {
   }
   $('export').onclick = () => {
     preview.pause()
-    showExport(p)
+    showExport(projects.draft ? { ...p, name: projects.suggestion } : p)
   }
   $('play').onclick = () => preview.toggle()
   $('home').onclick = () => seek(0)
@@ -568,17 +643,31 @@ function controls() {
   }
   new ResizeObserver(resize).observe($('stage'))
   document.addEventListener('keydown', keyboard)
+  const native = (window as Window & { chrome?: { webview?: {
+    addEventListener: (type: 'message', handler: (e: MessageEvent) => void) => void
+    postMessage: (value: string) => void
+  } } }).chrome?.webview
+  if (native) {
+    native.addEventListener('message', (event) => {
+      if (event.data !== 'close' || projects.locked || exporting() || !canNavigate()) return
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      preview.pause()
+      if (document.fullscreenElement) void document.exitFullscreen()
+      void projects.beforeLeaving(() => native.postMessage('exit'))
+    })
+    native.postMessage('ready')
+  }
   window.onbeforeunload = (e) => {
-    if (projects.dirty || exporting()) {
+    if (projects.dirty || projects.locked || exporting()) {
       e.preventDefault()
-      void projects.flush().catch(notify)
+      e.returnValue = true
     }
   }
-  window.setInterval(
+  if (!native) window.setInterval(
     () => api('ping').catch(() => notify('Sin conexión con Cleave. Volvé a abrir la aplicación.')),
     20000,
   )
 }
 controls()
+projects.start()
 render()
-void projects.resume().catch(notify)

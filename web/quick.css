@@ -66,10 +66,10 @@
   color: var(--accent-text);
   background: var(--accent-surface);
 }
-#quickMenu [data-quick='delete']:enabled {
+#quickMenu :is([data-quick='delete'], [data-quick='remove-media']):enabled {
   color: #ffada0;
 }
-#quickMenu [data-quick='delete']:enabled:is(:hover, :focus-visible) {
+#quickMenu :is([data-quick='delete'], [data-quick='remove-media']):enabled:is(:hover, :focus-visible) {
   background: #522629;
 }
 #quickMenu button:is(:hover, :focus-visible, [aria-checked='true']) > svg {
