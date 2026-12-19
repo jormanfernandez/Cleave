@@ -263,7 +263,7 @@ fn home() -> Result<PathBuf> {
     Ok(PathBuf::from(env::var_os("LOCALAPPDATA").context("Falta LOCALAPPDATA")?).join("Cleave"))
 }
 
-fn run() -> Result<()> {
+fn studio() -> Result<(Arc<Studio>, PathBuf)> {
     let dir = env::current_exe()?.parent().unwrap().to_path_buf();
     let bin = [
         dir.join("bin"),
@@ -276,7 +276,11 @@ fn run() -> Result<()> {
     let home = home()?;
     fs::create_dir_all(&home)?;
     storage::panic_hook(home.clone());
-    let studio = Arc::new(Studio::new(bin, home.join("Proyectos"))?);
+    Ok((Arc::new(Studio::new(bin, home.join("Proyectos"))?), home))
+}
+
+fn run() -> Result<()> {
+    let (studio, home) = studio()?;
     let server = Server::http("127.0.0.1:0").map_err(|e| anyhow!(e))?;
     let host = server.server_addr().to_string();
     let prefix = format!("/{}/", uuid::Uuid::new_v4().simple());
@@ -298,6 +302,13 @@ fn run() -> Result<()> {
     serve(server, studio, prefix, host, native)
 }
 fn main() {
+    if env::args_os().skip(1).any(|arg| arg == "--agent") {
+        if let Err(e) = studio::agent::run(env::args_os().skip(1)) {
+            eprintln!("{}", serde_json::json!({"error":format!("{e:#}")}));
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(e) = run() {
         eprintln!("{e:#}");
         #[cfg(windows)]

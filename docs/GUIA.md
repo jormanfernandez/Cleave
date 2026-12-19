@@ -1,6 +1,6 @@
 # Guía de Cleave
 
-[Inicio y atajos](../README.md) · [Decisiones técnicas](DECISIONES.md) · [Prueba de estabilidad con AV1 4K60](ESTABILIDAD-0.3.md)
+[Inicio y atajos](../README.md) · [Decisiones técnicas](DECISIONES.md) · [Prueba de estabilidad con AV1 4K60](ESTABILIDAD-0.3.md) · [Modo agente](MODO_AGENTE.md) · [Prueba de edición con agentes](EDICION_CON_AGENTES.md)
 
 ## Idioma
 

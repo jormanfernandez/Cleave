@@ -1,3 +1,4 @@
+pub(crate) mod agent;
 mod drops;
 mod projects;
 pub(crate) use drops::DropInbox;
@@ -38,6 +39,9 @@ pub struct Studio {
 
 fn job(state: &str, msg: &str, output: &str) -> Job {
     Job {
+        job_id: String::new(),
+        phase: state.into(),
+        engine: String::new(),
         state: state.into(),
         progress: if state == "done" { 1. } else { 0. },
         message: msg.into(),
@@ -120,14 +124,21 @@ impl Studio {
         ingest::save_copy(source, &path)?;
         Ok(json!(path.to_string_lossy()))
     }
-    fn start(self: &Arc<Self>, mut req: Export) -> Result<Value> {
+    fn start(
+        self: &Arc<Self>,
+        mut req: Export,
+        destination: impl FnOnce(&mut Export) -> Result<Option<PathBuf>>,
+    ) -> Result<Value> {
         ensure!(!self.busy(), "Ya hay una exportación activa");
         self.authorize(&mut req.project)?;
         render::validate_encoder(&self.encoders, &req)?;
-        let lang = self.language();
-        let Some(out) = pick_destination(&req.project.name, lang) else {
+        let Some(out) = destination(&mut req)? else {
             return Ok(Value::Null);
         };
+        self.start_at(req, out)
+    }
+    fn start_at(self: &Arc<Self>, req: Export, out: PathBuf) -> Result<Value> {
+        let lang = self.language();
         ensure!(
             !out.exists(),
             "Elegí un nombre nuevo. Cleave protege los archivos existentes."
@@ -140,26 +151,46 @@ impl Studio {
             lang.pick("Preparando video…", "Preparing video…"),
             &out.to_string_lossy(),
         );
+        status.job_id = uuid::Uuid::new_v4().simple().to_string();
+        status.phase = "preparing".into();
         let studio = self.clone();
         thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 studio.encode(&req, &out)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Error interno de exportación")));
-            let final_job = match result {
+            let mut final_job = match result {
                 Ok(msg) => job("done", &lang.export_summary(msg), &out.to_string_lossy()),
                 Err(_) if studio.cancelled.load(Ordering::Relaxed) => {
                     job("cancelled", &lang.message("Exportación cancelada"), "")
                 }
                 Err(e) => job("error", &lang.error(&e), ""),
             };
-            *studio.job.lock().unwrap() = final_job;
+            let mut status = studio.job.lock().unwrap();
+            final_job.job_id = std::mem::take(&mut status.job_id);
+            final_job.engine = std::mem::take(&mut status.engine);
+            *status = final_job;
         });
         Ok(json!(*status))
     }
     fn encode(&self, req: &Export, out: &Path) -> Result<String> {
+        let lang = self.language();
         render::render(&self.encoders, req, out, &self.cancelled, |v| {
-            self.job.lock().unwrap().progress = v.clamp(0., 1.);
+            let mut job = self.job.lock().unwrap();
+            job.progress = v.fraction.clamp(0., 1.);
+            if job.engine != v.engine {
+                job.engine = v.engine.into();
+            }
+            if job.phase != v.phase {
+                job.phase = v.phase.into();
+                job.message = match v.phase {
+                    "copying" => lang.pick("Copiando video…", "Copying video…"),
+                    "joining" => lang.pick("Uniendo segmentos…", "Joining segments…"),
+                    "publishing" => lang.pick("Guardando MP4…", "Saving MP4…"),
+                    _ => lang.pick("Codificando video…", "Encoding video…"),
+                }
+                .into();
+            }
         })
     }
     pub fn api(self: &Arc<Self>, path: &str, body: &[u8]) -> Result<Value> {
@@ -203,7 +234,9 @@ impl Studio {
                 self.authorize(&mut req.project)?;
                 render::estimate(&self.encoders, &req.project, &req.preset)
             }
-            "export" => self.start(serde_json::from_slice(body)?),
+            "export" => self.start(serde_json::from_slice(body)?, |req| {
+                Ok(pick_destination(&req.project.name, self.language()))
+            }),
             "job" => Ok(json!(*self.job.lock().unwrap())),
             "cancel" => {
                 self.cancelled.store(true, Ordering::Relaxed);

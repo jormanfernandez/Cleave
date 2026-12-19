@@ -1,0 +1,13 @@
+{"id":1,"op":"capabilities"}
+{"id":2,"op":"media.inspect","media":0}
+{"id":3,"op":"media.sample","media":0,"from":0,"to":4,"step":0.5,"audio":true,"width":360}
+{"id":4,"op":"project.create","name":"one quick game","media":0}
+{"id":5,"op":"titles.apply","revision":1,"items":[{"key":"pregunta","start":0.25,"end":1.95,"text":"does that reach us?","x":0.35,"y":0.38},{"key":"remate","start":2.25,"end":3.75,"text":"yep","x":0.5,"y":0.6,"color":"#ffea78"}]}
+{"id":6,"op":"titles.apply","revision":2,"dryRun":true,"items":[{"key":"remate","y":0.67}]}
+{"id":7,"op":"titles.apply","revision":2,"items":[{"key":"remate","y":0.67}]}
+{"id":8,"op":"project.preview","titles":["pregunta","remate"],"width":640}
+{"id":9,"op":"project.preview","from":0,"to":4,"width":640}
+{"id":10,"op":"estimate","revision":3}
+{"id":11,"op":"export","name":"partida.mp4","revision":3}
+{"id":12,"op":"wait"}
+{"id":13,"op":"export.verify","checkAudio":true,"checkTitles":true}

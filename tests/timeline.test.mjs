@@ -48,6 +48,17 @@ test('draft identity does not depend on the project name and never reuses state'
   assert.notEqual(T.project(p.name).id, p.id)
   assert.equal(T.draft().clips.length, 0)
 })
+test('splitting and rejoining a title keeps its agent key on the original clip only', () => {
+  const p = T.project('Demo')
+  const left = T.insert(p, null, 0)
+  left.agentKey = 'intro'
+  const right = T.split(p, left, 1)
+  assert.equal(left.agentKey, 'intro')
+  assert.equal(right.agentKey, undefined)
+  T.join(p, left, false)
+  assert.equal(p.clips.length, 1)
+  assert.equal(p.clips[0].agentKey, 'intro')
+})
 test('removing a source handles split and unlinked streams atomically and protects locked tracks', () => {
   const { p, c, a } = sample()
   T.split(p, c, 2, true)

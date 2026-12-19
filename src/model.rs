@@ -55,6 +55,8 @@ fn is_unit(value: &f64) -> bool {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
+    #[serde(default, rename = "agentKey", skip_serializing_if = "String::is_empty")]
+    pub agent_key: String,
     pub group: String,
     pub track: String,
     pub asset: String,
@@ -112,6 +114,10 @@ pub struct Preset {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
+    #[serde(rename = "jobId")]
+    pub job_id: String,
+    pub phase: String,
+    pub engine: String,
     pub state: String,
     pub progress: f64,
     pub message: String,

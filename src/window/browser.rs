@@ -61,12 +61,10 @@ fn environment(profile: &Path, loader: &Path) -> Result<ICoreWebView2Environment
     rx.recv()?.context("No se pudo iniciar WebView2")
 }
 
-pub(super) fn create(
+pub(super) fn controller(
     hwnd: HWND,
-    url: &str,
     profile: &Path,
     loader: &Path,
-    drops: DropInbox,
 ) -> Result<ICoreWebView2Controller> {
     let env = environment(profile, loader)?;
     let (tx, rx) = mpsc::channel();
@@ -82,7 +80,17 @@ pub(super) fn create(
         }),
     )
     .map_err(|e| anyhow!("{e}"))?;
-    let view = rx.recv()?.context("No se pudo crear el editor")?;
+    rx.recv()?.context("No se pudo crear el editor")
+}
+
+pub(super) fn create(
+    hwnd: HWND,
+    url: &str,
+    profile: &Path,
+    loader: &Path,
+    drops: DropInbox,
+) -> Result<ICoreWebView2Controller> {
+    let view = controller(hwnd, profile, loader)?;
     unsafe {
         let web = view.CoreWebView2()?;
         let settings = web.Settings()?;

@@ -12,13 +12,13 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ASSETS: usize = 4096;
 const MAX_CLIPS: usize = 20_000;
 // Shared with web/timeline.mjs. This ID is valid for editing and exporting only.
 const DRAFT_ID: &str = "00000000000000000000000000000000";
 
-fn safe_id(id: &str) -> bool {
+pub(super) fn safe_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -244,7 +244,7 @@ fn revision(bytes: &[u8]) -> u64 {
     hash.finish()
 }
 
-fn changed_on_disk(path: &Path, expected: Option<u64>) -> Result<bool> {
+pub(super) fn changed_on_disk(path: &Path, expected: Option<u64>) -> Result<bool> {
     match path.symlink_metadata() {
         Ok(_) => Ok(expected.is_none_or(|rev| {
             read(path)
@@ -256,7 +256,7 @@ fn changed_on_disk(path: &Path, expected: Option<u64>) -> Result<bool> {
     }
 }
 
-fn write_project(p: &Project, path: &Path, replace: bool) -> Result<u64> {
+pub(super) fn write_project(p: &Project, path: &Path, replace: bool) -> Result<u64> {
     let bytes = serde_json::to_vec(p)?;
     ensure!(bytes.len() <= MAX_BYTES, "El proyecto supera los 16 MiB");
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Destino inválido")?)?;
@@ -270,7 +270,7 @@ fn write_project(p: &Project, path: &Path, replace: bool) -> Result<u64> {
     Ok(revision(&bytes))
 }
 
-fn read_file(path: &Path) -> Result<(Project, u64)> {
+pub(super) fn read_file(path: &Path) -> Result<(Project, u64)> {
     let bytes = read(path)?;
     let p = decode(&bytes)?;
     validate(&p)?;
@@ -301,12 +301,17 @@ struct Catalog {
 
 impl Catalog {
     fn insert(&mut self, asset: Asset) -> Result<()> {
+        self.insert_after(asset, || Ok(()))
+    }
+
+    fn insert_after(&mut self, asset: Asset, publish: impl FnOnce() -> Result<()>) -> Result<()> {
         let size = serde_json::to_vec(&asset)?.len();
         // Keep entries removed by undo until another project is accepted.
         ensure!(
             self.known.len() < 2 * MAX_ASSETS && self.bytes + size <= 2 * MAX_BYTES,
             "La sesión alcanzó su límite de medios. Guardá y reabrí el proyecto."
         );
+        publish()?;
         self.bytes += size;
         self.paths.insert(asset.path.clone(), asset.id.clone());
         self.known.insert(asset.id.clone(), asset);
@@ -540,6 +545,33 @@ impl Studio {
         self.registry.lock().unwrap().register(asset)
     }
 
+    pub(super) fn publish_asset(
+        &self,
+        file: tempfile::NamedTempFile,
+        target: &Path,
+        expected_kind: &str,
+    ) -> Result<Asset> {
+        let mut asset = media::probe(&self.bin, file.path())?;
+        ensure!(asset.kind == expected_kind, "Falta la pista solicitada");
+        asset.path = target.to_string_lossy().into_owned();
+        asset.name = target
+            .file_name()
+            .context("Falta el nombre del medio")?
+            .to_string_lossy()
+            .into_owned();
+        validate_asset(&asset)?;
+        let mut registry = self.registry.lock().unwrap();
+        ensure!(
+            !registry.active.paths.contains_key(&asset.path),
+            "El medio ya está registrado"
+        );
+        registry.active.insert_after(asset.clone(), || {
+            file.persist_noclobber(target)?;
+            Ok(())
+        })?;
+        Ok(asset)
+    }
+
     pub(super) fn register_generated(&self, asset: Asset) -> Result<Asset> {
         let file = Path::new(&asset.path);
         ensure!(
@@ -564,7 +596,7 @@ impl Studio {
         self.register(media::probe(&self.bin, path)?)
     }
 
-    fn project_lock(&self) -> Result<File> {
+    pub(super) fn project_lock(&self) -> Result<File> {
         let path = self
             .root
             .parent()

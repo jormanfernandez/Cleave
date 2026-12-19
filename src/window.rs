@@ -1,5 +1,6 @@
 //! A Win32 owner lets the editor finish (or cancel) a manual save before WM_CLOSE.
 mod browser;
+pub(crate) mod canvas;
 use crate::studio::DropInbox;
 #[cfg(all(test, feature = "native-dialog-tests"))]
 mod tests;

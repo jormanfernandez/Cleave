@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node --test tests/timeline.test.mjs",
     "check": "tsc --noEmit",
-    "ui": "tsc --noEmit && esbuild web/app.ts --bundle --minify --target=es2022 --outfile=dist/app.js",
+    "ui": "tsc --noEmit && esbuild web/app.ts web/agent.ts --bundle --minify --target=es2022 --outdir=dist",
     "test:editor": "pnpm run ui && cargo build --locked && node tests/editor.mjs",
     "build": "pnpm run ui && cargo build --release",
     "start": "pnpm run ui && cargo run"

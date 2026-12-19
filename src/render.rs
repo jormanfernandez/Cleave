@@ -14,7 +14,7 @@ use crate::model::{Export, Preset, Project};
 use adapters::Driver;
 pub use adapters::Encoders;
 use anyhow::{ensure, Context, Result};
-use plan::Plan;
+pub(crate) use plan::Plan;
 use std::{
     fs,
     ops::Range,
@@ -41,7 +41,7 @@ pub fn validate_encoder(encoders: &Encoders, request: &Export) -> Result<()> {
     Ok(())
 }
 
-fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str> {
+pub(crate) fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str> {
     let data = req.titles.get(&clip.id).context("Falta el título")?;
     let png = match data.strip_prefix('@') {
         Some(key) => req
@@ -54,12 +54,81 @@ fn title_data<'a>(req: &'a Export, clip: &crate::model::Clip) -> Result<&'a str>
     Ok(png)
 }
 
+/// Short local proofs use the same layer order, cadence and audio mix as the MP4.
+pub(crate) fn preview(
+    bin: &Path,
+    req: &Export,
+    plan: &Plan,
+    range: Range<u64>,
+    width: u32,
+    output: &Path,
+    still: bool,
+) -> Result<()> {
+    use crate::worker::Bounded;
+    let dir = tempfile::tempdir()?;
+    let mut cmd = crate::media::command(&bin.join("ffmpeg.exe"));
+    cmd.args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-abort_on",
+        "empty_output_stream",
+    ]);
+    let path = if still {
+        graph::VideoPath::Still
+    } else {
+        graph::VideoPath::Compose(None)
+    };
+    graph::compose(&mut cmd, req, plan, range, dir.path(), path)?;
+    let scale = (width as f64 / plan.width as f64)
+        .min(1920. / plan.height as f64)
+        .min(1.);
+    let even = |n| ((n as f64 * scale / 2.).round() as u32).max(1) * 2;
+    cmd.args([
+        "-s:v",
+        &format!("{}x{}", even(plan.width), even(plan.height)),
+        "-fps_mode:v",
+        "passthrough",
+    ]);
+    if still {
+        cmd.args(["-frames:v", "1", "-q:v", "2", "-pix_fmt", "yuvj420p"]);
+    } else {
+        cmd.args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "19",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+        ]);
+    }
+    let result = cmd.arg(output).bounded(0, 120)?;
+    ensure!(
+        result.status.success() && output.metadata()?.len() > 0,
+        "No se pudo componer la vista previa"
+    );
+    Ok(())
+}
+
+pub struct Progress {
+    pub fraction: f64,
+    pub phase: &'static str,
+    pub engine: &'static str,
+}
+
 pub fn render(
     encoders: &Encoders,
     request: &Export,
     output: &Path,
     cancelled: &AtomicBool,
-    progress: impl Fn(f64),
+    progress: impl Fn(Progress),
 ) -> Result<String> {
     let plan = Plan::new(&request.project, &request.preset)?;
     ensure!(
@@ -102,10 +171,19 @@ pub fn render(
         render.plan.codec.to_uppercase(),
         engine
     );
+    progress(Progress {
+        fraction: 0.995,
+        phase: "publishing",
+        engine,
+    });
     stage
         .persist_noclobber(output)
         .context("No se pudo guardar el MP4")?;
-    progress(1.);
+    progress(Progress {
+        fraction: 1.,
+        phase: "publishing",
+        engine,
+    });
     Ok(result)
 }
 
@@ -124,7 +202,7 @@ impl Render<'_> {
         ranges: &[Range<u64>],
         driver: Driver,
         copy: bool,
-        progress: &impl Fn(f64),
+        progress: &impl Fn(Progress),
     ) -> Result<&'static str> {
         let multiple = ranges.len() > 1;
         let mut manifest = String::new();
@@ -146,7 +224,15 @@ impl Render<'_> {
             let duration = self.plan.time(range.end - range.start);
             let report = |t: f64| {
                 let share = if multiple { 0.94 } else { 0.995 };
-                progress(share * (start + t.min(duration)) / seconds);
+                progress(Progress {
+                    fraction: share * (start + t.min(duration)) / seconds,
+                    phase: if copy { "copying" } else { "encoding" },
+                    engine: if copy {
+                        "Video sin recodificar"
+                    } else {
+                        driver.label()
+                    },
+                });
             };
             on_gpu = self.encode(
                 range.clone(),
@@ -159,7 +245,13 @@ impl Render<'_> {
             manifest.push_str(&format!("file '{name}'\nduration {duration:.9}\n"));
         }
         if multiple {
-            self.join(manifest, |t| progress(0.94 + 0.055 * (t / seconds).min(1.)))?;
+            self.join(manifest, |t| {
+                progress(Progress {
+                    fraction: 0.94 + 0.055 * (t / seconds).min(1.),
+                    phase: "joining",
+                    engine: driver.label(),
+                })
+            })?;
         }
         Ok(if copy {
             "Video sin recodificar"

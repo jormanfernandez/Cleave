@@ -68,7 +68,7 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
             "-protocol_whitelist",
             "file",
             "-show_entries",
-            "format=duration,bit_rate:stream=codec_type,codec_name,width,height,bit_rate,duration,r_frame_rate,avg_frame_rate,color_transfer,pix_fmt,color_space,color_range:stream_disposition=attached_pic:stream_tags=title:stream_side_data=rotation",
+            "format=duration,bit_rate:stream=codec_type,codec_name,channels,width,height,bit_rate,duration,r_frame_rate,avg_frame_rate,color_transfer,pix_fmt,color_space,color_range:stream_disposition=attached_pic:stream_tags=title:stream_side_data=rotation",
             "-of",
             "json",
             "-i",
@@ -91,7 +91,10 @@ pub fn probe(bin: &Path, path: &Path) -> Result<Asset> {
             label: a["tags"]["title"]
                 .as_str()
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("Audio {} · {} ch", i + 1, number(&a["channels"]))),
+                .unwrap_or_else(|| match a["channels"].as_u64().filter(|n| *n > 0) {
+                    Some(channels) => format!("Audio {} · {channels} ch", i + 1),
+                    None => format!("Audio {}", i + 1),
+                }),
             bitrate: number(&a["bit_rate"]) as u64,
         })
         .collect();

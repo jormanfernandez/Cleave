@@ -7,7 +7,7 @@ pub(super) const AUDIO_RATE: u64 = 192_000;
 pub(super) const SAMPLE_RATE: f64 = 48_000.0;
 
 #[derive(Serialize)]
-pub(super) struct Plan {
+pub(crate) struct Plan {
     pub width: u32,
     pub height: u32,
     pub codec: String,
@@ -17,7 +17,7 @@ pub(super) struct Plan {
     #[serde(skip)]
     pub frames: u64,
     #[serde(skip)]
-    pub driver: Option<Driver>,
+    pub(super) driver: Option<Driver>,
 }
 
 impl Plan {

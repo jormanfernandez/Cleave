@@ -6,7 +6,12 @@ import { tr } from './i18n.mjs'
 /** @typedef {import('./types').Kind} Kind */
 /** @typedef {import('./types').Track} Track */
 
-export const uid = () => crypto.randomUUID().replaceAll('-', '')
+export function uid() {
+  if (crypto.randomUUID) return crypto.randomUUID().replaceAll('-', '')
+  // WebView2's in-memory agent document has no secure origin for randomUUID.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('')
+}
 /** @param {number} n @param {number} low @param {number} high */
 export const clamp = (n, low, high) => Math.max(low, Math.min(n, high))
 /** @param {Clip} c */
@@ -157,10 +162,9 @@ export function validate(p) {
 export const initialDuration = (a) => (a ? (a.kind === 'image' ? 5 : a.duration) : 4)
 /**
  * @param {Project} p @param {Asset | null} a @param {number} start
- * @param {string} [preferred] @param {boolean} [separate]
+ * @param {string} [preferred] @param {boolean} [separate] @param {number} [duration]
  */
-export function insert(p, a, start, preferred = '', separate = false) {
-  const duration = initialDuration(a)
+export function insert(p, a, start, preferred = '', separate = false, duration = initialDuration(a)) {
   const group = a?.kind === 'video' && a.audio.length ? uid() : ''
   /** @type {Clip[]} */
   const added = []
@@ -302,6 +306,7 @@ export function split(p, c, time, single = false) {
       duration: v.duration - delta,
     }
     v.duration = delta
+    delete right.agentKey
     p.clips.push(right)
     if (v === c) result = right
   }
@@ -322,8 +327,8 @@ export function join(p, c, closeGap) {
     )
       throw Error(tr('selectLeft'))
     if (!closeGap && Math.abs(end(v) - right.start) > 1e-5) throw Error(tr('gap'))
-    const { id, group, start, offset, duration, ...style } = v
-    const { id: i, group: g, start: s, offset: o, duration: d, ...other } = right
+    const { id, group, start, offset, duration, agentKey, ...style } = v
+    const { id: i, group: g, start: s, offset: o, duration: d, agentKey: key, ...other } = right
     if (JSON.stringify(style) !== JSON.stringify(other))
       throw Error(tr('differentSettings'))
     return { v, right }

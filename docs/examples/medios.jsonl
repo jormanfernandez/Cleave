@@ -1,0 +1,10 @@
+{"id":1,"op":"import"}
+{"id":2,"op":"project.create","name":"Prueba de medios","empty":true}
+{"id":3,"op":"media.add","media":0}
+{"id":4,"op":"media.insert","media":0,"start":0,"duration":4}
+{"id":5,"op":"media.export","media":0,"format":"png","time":1.2,"name":"captura.png"}
+{"id":6,"op":"media.export","media":0,"format":"wav","from":1,"to":3,"name":"audio.wav"}
+{"id":7,"op":"media.export","media":0,"format":"mp4","from":1,"to":3,"name":"recorte.mp4"}
+{"id":8,"op":"media.insert","media":1,"start":2.5,"duration":0.5,"newTrack":true}
+{"id":9,"op":"project.preview","times":[2.3,2.6,3.1]}
+{"id":10,"op":"project.get"}

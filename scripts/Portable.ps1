@@ -16,6 +16,8 @@ function New-CleaveWorkspace {
 function Initialize-CleaveWorkspace([string]$Directory) {
     # Keep generated modules, Cargo output and compilers separate from developer files.
     Copy-Item -LiteralPath 'assets','src','vendor','web','Cargo.toml','Cargo.lock','build.rs','package.json','pnpm-lock.yaml','tsconfig.json' -Destination $Directory -Recurse
+    New-Item -ItemType Directory -Path "$Directory\docs" -Force | Out-Null
+    Copy-Item -LiteralPath 'docs/MODO_AGENTE.md' -Destination "$Directory\docs"
     Set-Location -LiteralPath $Directory
     New-Item -ItemType Directory -Path '.local\pnpm' -Force | Out-Null
     $env:CARGO_TARGET_DIR = "$Directory\target"

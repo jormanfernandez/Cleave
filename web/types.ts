@@ -25,6 +25,7 @@ export interface Track {
 }
 export interface Clip {
   id: string
+  agentKey?: string
   group: string
   track: string
   asset: string

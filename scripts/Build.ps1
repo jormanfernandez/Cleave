@@ -134,6 +134,10 @@ try {
         Assert-CleaveCommand 'Apertura y guardado'
         cargo build --locked
         Assert-CleaveCommand 'Cargo debug'
+        node tests/agent.mjs
+        Assert-CleaveCommand 'Agente local'
+        node tests/agent-workflow.mjs
+        Assert-CleaveCommand 'Flujo del agente local'
         node tests/editor.mjs
         Assert-CleaveCommand 'Editor'
     }

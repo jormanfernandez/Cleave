@@ -6,6 +6,9 @@
 
 Cleave es un editor sencillo de videos para Windows. Puedes recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
 
+**Nuevo · [Agent Mode](#agent-mode)** permite que un agente edite y exporte en segundo plano mientras sigues usando tu PC.<br>
+**New · [Agent Mode](#agent-mode)** lets an agent edit and export in the background while you keep using your PC.
+
 **Idiomas compatibles** · Español latino (predeterminado) e inglés. Usa el globo **ES / EN** de la barra superior para cambiar de idioma.<br>
 **Supported languages** · Latin American Spanish (default) and English. Use the **ES / EN** globe in the top bar to switch languages.
 
@@ -31,6 +34,21 @@ Con clic derecho en **Medios** puedes localizar el primer clip que usa un archiv
 **El guardado es manual.** Usa **Ctrl + S** para guardar el montaje y las notas. La primera vez, elige un nombre. **Ctrl + W** cierra el proyecto y vuelve al lienzo en blanco. Si hay cambios pendientes, puedes guardarlos, descartarlos o cancelar el cierre.
 
 Desde **Proyectos** puedes retomar un montaje, eliminarlo con la papelera o elegir **Eliminar todos**. Cleave pide confirmación y conserva los archivos originales y las exportaciones. [Guía de uso y pruebas](docs/GUIA.md).
+
+## Agent Mode
+
+Con `Cleave.exe --agent` puedes revisar fotogramas y audio, agregar medios, extraer capturas o fragmentos, ajustar títulos por lote y previsualizar el montaje. También puedes exportar el MP4, seguir el progreso y verificar el resultado. Todo corre localmente, sin abrir selectores de archivos ni usar el mouse o el teclado.
+
+El agente intercambia una línea JSON por solicitud y respuesta a través de la entrada y la salida estándar. Para descubrir las operaciones disponibles, ejecuta esto en PowerShell 7 desde la carpeta de Cleave.
+
+```powershell
+'{"op":"capabilities"}' | .\Cleave.exe --agent | ConvertFrom-Json |
+    Select-Object -ExpandProperty result
+```
+
+Usa `describe` para consultar la guía integrada. Indica los archivos con `--input` y la carpeta de salida con `--output-dir`. El guardado de proyectos requiere habilitar `--library` y solicitar `project.save` explícitamente.
+
+[Guía para agentes](docs/MODO_AGENTE.md) · [Ejemplo con medios y capturas](docs/examples/medios.jsonl) · [Ejemplo de edición y exportación](docs/examples/partida.jsonl)
 
 ## Compatibilidad
 

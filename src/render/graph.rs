@@ -56,6 +56,7 @@ struct Graph<'a> {
     title_inputs: HashMap<&'a str, usize>,
     regions: HashMap<usize, [u32; 4]>,
     direct: Option<&'a str>,
+    still: bool,
 }
 
 impl<'a> Graph<'a> {
@@ -294,6 +295,9 @@ impl<'a> Graph<'a> {
                 .push(format!("{video}trim=end_frame={frames}{format}[vout]"));
             at(range.end) - at(range.start)
         };
+        if self.still {
+            return Ok(());
+        }
         let mix = match self.audio.len() {
             0 => "anullsrc=r=48000:cl=stereo,".into(),
             1 => self.audio[0].clone(),
@@ -334,9 +338,10 @@ impl<'a> Graph<'a> {
         let map = self
             .copied_video
             .map_or_else(|| "[vout]".into(), |(i, _)| format!("{i}:V:0"));
-        cmd.arg("-/filter_complex")
-            .arg(file)
-            .args(["-map", &map, "-map", "[aout]"]);
+        cmd.arg("-/filter_complex").arg(file).args(["-map", &map]);
+        if !self.still {
+            cmd.args(["-map", "[aout]"]);
+        }
         Ok(())
     }
 }
@@ -386,6 +391,7 @@ fn write_title(data: &str, width: u32, height: u32, temp: &Path, index: usize) -
 
 #[derive(Clone, Copy)]
 pub(super) enum VideoPath<'a> {
+    Still,
     Copy,
     Direct(Driver, &'a str),
     Compose(Option<Driver>),
@@ -401,15 +407,19 @@ pub(super) fn compose(
 ) -> Result<()> {
     let p = &req.project;
     let (decoder, direct) = match video {
-        VideoPath::Copy => (None, None),
+        VideoPath::Copy | VideoPath::Still => (None, None),
         VideoPath::Direct(driver, filters) => (Some(driver), Some(filters)),
         VideoPath::Compose(driver) => (driver, None),
     };
     let mut graph = Graph {
         direct,
+        still: matches!(video, VideoPath::Still),
         ..Graph::default()
     };
     for track in p.tracks.iter().rev().filter(|t| !t.muted) {
+        if graph.still && track.kind == "audio" {
+            continue;
+        }
         for clip in p.clips.iter().filter(|c| c.track == track.id) {
             let Some(slice) = Slice::new(plan, clip, &range) else {
                 continue;
