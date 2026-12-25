@@ -56,7 +56,7 @@ struct Graph<'a> {
     title_inputs: HashMap<&'a str, usize>,
     regions: HashMap<usize, [u32; 4]>,
     direct: Option<&'a str>,
-    still: bool,
+    video_only: bool,
 }
 
 impl<'a> Graph<'a> {
@@ -295,7 +295,7 @@ impl<'a> Graph<'a> {
                 .push(format!("{video}trim=end_frame={frames}{format}[vout]"));
             at(range.end) - at(range.start)
         };
-        if self.still {
+        if self.video_only {
             return Ok(());
         }
         let mix = match self.audio.len() {
@@ -339,7 +339,7 @@ impl<'a> Graph<'a> {
             .copied_video
             .map_or_else(|| "[vout]".into(), |(i, _)| format!("{i}:V:0"));
         cmd.arg("-/filter_complex").arg(file).args(["-map", &map]);
-        if !self.still {
+        if !self.video_only {
             cmd.args(["-map", "[aout]"]);
         }
         Ok(())
@@ -391,7 +391,7 @@ fn write_title(data: &str, width: u32, height: u32, temp: &Path, index: usize) -
 
 #[derive(Clone, Copy)]
 pub(super) enum VideoPath<'a> {
-    Still,
+    VideoOnly,
     Copy,
     Direct(Driver, &'a str),
     Compose(Option<Driver>),
@@ -407,17 +407,17 @@ pub(super) fn compose(
 ) -> Result<()> {
     let p = &req.project;
     let (decoder, direct) = match video {
-        VideoPath::Copy | VideoPath::Still => (None, None),
+        VideoPath::Copy | VideoPath::VideoOnly => (None, None),
         VideoPath::Direct(driver, filters) => (Some(driver), Some(filters)),
         VideoPath::Compose(driver) => (driver, None),
     };
     let mut graph = Graph {
         direct,
-        still: matches!(video, VideoPath::Still),
+        video_only: matches!(video, VideoPath::VideoOnly),
         ..Graph::default()
     };
     for track in p.tracks.iter().rev().filter(|t| !t.muted) {
-        if graph.still && track.kind == "audio" {
+        if graph.video_only && track.kind == "audio" {
             continue;
         }
         for clip in p.clips.iter().filter(|c| c.track == track.id) {

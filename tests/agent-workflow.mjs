@@ -159,6 +159,16 @@ async function roundtrip(id) {
     assert.deepEqual(checked.result.audio.signal, [true,true])
     assert.equal(checked.result.titles.length, 2)
     await a.call('export', { name: 'final.mp4' }, 'OUTPUT_EXISTS')
+    const target = { ...preset, width: 960, scaler: 'spline', mode: 'target', targetMB: 0.65 }
+    const preview = (await a.call('project.preview', { preset: target, times: [0.5], width: 320 })).result
+    assert.deepEqual([preview.width, preview.height], [960, 540])
+    await a.call('export', { name: 'target.mp4', preset: target })
+    assert.equal((await a.call('wait')).result.state, 'done')
+    const scaled = (await a.call('export.verify', { checkAudio: true, checkTitles: true })).result
+    assert(scaled.ok && !scaled.copied, JSON.stringify(scaled))
+    assert.deepEqual([scaled.streams[0].width, scaled.streams[0].height], [960, 540])
+    assert.deepEqual(scaled.audio.signal, [true, true])
+    assert.equal(scaled.titles.length, 2)
   } finally {
     await a.close()
     await b.close()

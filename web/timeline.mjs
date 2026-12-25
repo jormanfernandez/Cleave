@@ -34,6 +34,12 @@ export function aspect(p) {
 }
 /** @param {number} x */
 const even = (x) => Math.max(2, 2 * Math.round(x / 2 + 1e-8))
+/** @param {Project} p @param {'width'|'height'} axis @param {number} value @returns {[number, number]} */
+export function proportionalSize(p, axis, value) {
+  const side = even(value)
+  const ratio = aspect(p)
+  return axis === 'width' ? [side, even(side / ratio)] : [even(side * ratio), side]
+}
 /** @param {Project} p @param {number} resolution @returns {[number,number]} */
 export function dimensions(p, resolution = 0) {
   const a = source(p),

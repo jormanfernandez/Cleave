@@ -6,8 +6,8 @@
 
 Cleave es un editor sencillo de videos para Windows. Puedes recortar y unir clips, cambiar el encuadre, agregar títulos y mezclar pistas de audio. Todo se procesa en tu PC con [FFmpeg](https://github.com/FFmpeg/FFmpeg) en segundo plano. El resultado es un MP4 con audio estéreo.
 
-**Nuevo · [Agent Mode](#agent-mode)** permite que un agente edite y exporte en segundo plano mientras sigues usando tu PC.<br>
-**New · [Agent Mode](#agent-mode)** lets an agent edit and export in the background while you keep using your PC.
+**[Escalado y Video Optimizer](#escalado-y-video-optimizer)** · Amplía un recorte o reduce el peso del MP4 desde el editor o con [Agent Mode](#agent-mode).<br>
+**[Upscaling and Video Optimizer](#escalado-y-video-optimizer)** · Enlarge a crop or shrink an MP4 in the editor or with [Agent Mode](#agent-mode).
 
 **Idiomas compatibles** · Español latino (predeterminado) e inglés. Usa el globo **ES / EN** de la barra superior para cambiar de idioma.<br>
 **Supported languages** · Latin American Spanish (default) and English. Use the **ES / EN** globe in the top bar to switch languages.
@@ -21,13 +21,28 @@ Abre `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin t�
 1. Suelta archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
 2. Arrastra un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Suéltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
 3. Arrastra los bordes de un clip para ajustar su duración o haz clic derecho para dividirlo o aplicar filtros.
-4. En **Exportar**, elige la resolución y revisa el tamaño estimado del MP4. La codificación automática busca una GPU compatible con el códec elegido y puede recurrir a la CPU.
+4. En **Exportar**, elige la resolución y el perfil. Revisa el resumen y pulsa **Guardar MP4…**. Los perfiles **Equilibrado**, **Mayor calidad** y **Menor tamaño** pueden usar la GPU.
 
 Con clic derecho en **Medios** puedes localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
 
 | Recorte vertical | Títulos en la vista previa | Exportación |
 | :---: | :---: | :---: |
-| [![Recorte a 9:16](docs/images/encuadre.png)](docs/images/encuadre.png) | [![Edición de un título sobre el video](docs/images/titulos.png)](docs/images/titulos.png) | [![Exportación AV1 con AMD AMF](docs/images/exportar.png)](docs/images/exportar.png) |
+| [![Recorte a 9:16](docs/images/encuadre.png)](docs/images/encuadre.png) | [![Edición de un título sobre el video](docs/images/titulos.png)](docs/images/titulos.png) | [![Exportación vertical de 720 × 1280 a 60 fps con AV1](docs/images/exportar.png)](docs/images/exportar.png) |
+
+## Escalado y Video Optimizer
+
+En **Recortar**, el lienzo se ajusta a la selección al soltar el borde. Si recortas un video de 1408 × 1190 a **982 × 808**, puedes exportarlo a ese tamaño sin franjas negras. Para duplicarlo, escribe **1964** en el ancho de exportación y Cleave calculará **1616** de alto.
+
+Estas dos capturas muestran cómo exportar el mismo video de **1280 × 720** con objetivos distintos. Haz clic en cada imagen para ampliarla.
+
+| [Escalado · 720p a 1080p](docs/GUIA.md#ampliar-un-recorte) | [Video Optimizer · objetivo de 25 MB](docs/GUIA.md#reducir-el-tamaño-sin-cambiar-la-resolución) |
+| --- | --- |
+| [![Ancho de 1920 px y alto automático de 1080 px con Lanczos y H.264 sin pérdida](docs/images/escalado.png)](docs/images/escalado.png) | [![Compresión en dos pasadas de un video de 40,4 MB a un objetivo de 25 MB conservando 1280 × 720](docs/images/video-optimizer.png)](docs/images/video-optimizer.png) |
+| En **Exportar → Ancho y alto (px)**, escribe **1920**. El alto se ajusta a **1080**. También puedes empezar por el alto. Elige **Lanczos** para conservar detalle, **Spline** para suavizar o **Vecino más cercano** para pixel art. | En **Exportar**, conserva **Origen** o **Lienzo** y elige **Perfil → Tamaño objetivo · 2 pasadas**. Escribe **25** en MB. La primera pasada analiza las escenas y la segunda codifica desde el original. |
+| El perfil **Video sin pérdida · H.264** conserva los fotogramas ya escalados. Puede generar archivos grandes. Para compartir el video, prueba **Mayor calidad**. | El objetivo incluye el audio y es aproximado. Si notas pérdida de detalle, prueba **30 MB** desde el mismo original. Deja margen si tienes un límite de subida estricto. |
+| [Ejemplo para agentes · escalado.jsonl](docs/examples/escalado.jsonl) | [Ejemplo para agentes · video-optimizer.jsonl](docs/examples/video-optimizer.jsonl) |
+
+En la prueba con un video sintético de **24 segundos y 40,36 MB**, el objetivo de 25 MB produjo un MP4 de **24,71 MB** a 1280 × 720. La ampliación sin pérdida a 1920 × 1080 ocupó **382,71 MB**. Ambos perfiles usaron la CPU y mantuvieron los 30 fps y el audio estéreo en AAC. El peso final depende del contenido.
 
 ## Proyectos
 
@@ -47,6 +62,23 @@ El agente intercambia una línea JSON por solicitud y respuesta a través de la 
 ```
 
 Usa `describe` para consultar la guía integrada. Indica los archivos con `--input` y la carpeta de salida con `--output-dir`. El guardado de proyectos requiere habilitar `--library` y solicitar `project.save` explícitamente.
+
+### Ejecutar los ejemplos de exportación
+
+Desde la carpeta de Cleave, ajusta las rutas a un video y una carpeta de salida existente. Ejecuta el comando que te interese en PowerShell 7. Cada ejemplo procesa el video completo, espera a que termine y verifica el MP4. Ambos parten del original y conservan los archivos existentes.
+
+```powershell
+$video = 'D:\Clips\prueba.mp4'
+$destino = 'D:\Clips\Salidas'
+
+# Escalado a 1920 px de ancho con alto automático
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\escalado.jsonl
+
+# Video Optimizer a la resolución original con un objetivo de 25 MB
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer.jsonl
+```
+
+Para adaptar un ejemplo, cambia el mismo `preset` en `estimate` y `export`. Usa `width` o `height` para fijar un lado, o `mode: "target"` y `targetMB` para indicar el peso. En la última respuesta, `result.ok` indica si pasó la verificación y `result.bytes` da el tamaño real.
 
 [Guía para agentes](docs/MODO_AGENTE.md) · [Ejemplo con medios y capturas](docs/examples/medios.jsonl) · [Ejemplo de edición y exportación](docs/examples/partida.jsonl)
 
@@ -72,7 +104,8 @@ Usa `describe` para consultar la guía integrada. Indica los archivos con `--inp
 | Ctrl + W | Cerrar el proyecto o la edición rápida |
 | Ctrl + V, F | Pegar medios y extraer un fotograma |
 | Ctrl + rueda | Acercar o alejar la línea de tiempo |
-| Alt + arrastrar, Esc | Arrastrar sin imán o cancelar el arrastre |
+| Alt + arrastrar | En **Recortar**, recortar solo el clip. En la línea de tiempo, arrastrar sin imán |
+| Esc | Cancelar el arrastre |
 
 ## Compilar
 

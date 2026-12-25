@@ -137,6 +137,67 @@ fn crop_uses_native_pixels_until_an_export_resolution_is_chosen() {
 }
 
 #[test]
+fn custom_export_keeps_either_requested_side_and_validates_scalers() {
+    let mut req = sample();
+    req.project.ratio = 982. / 808.;
+    req.project.canvas_short_side = Some(808.);
+    let check = |r: &Export| Plan::new(&r.project, &r.preset).map(|p| (p.width, p.height));
+    req.preset.width = Some(1964);
+    assert_eq!(check(&req).unwrap(), (1964, 1616));
+    req.preset.width = None;
+    req.preset.height = Some(1080);
+    assert_eq!(check(&req).unwrap(), (1312, 1080));
+    for w in [0, 1311, 1920, 9999] {
+        req.preset.width = Some(w);
+        assert!(check(&req).is_err());
+    }
+    req.preset.width = Some(1312);
+    assert_eq!(check(&req).unwrap(), (1312, 1080));
+    req.preset.resolution = 1080;
+    assert!(check(&req).is_err());
+    req.preset.resolution = 0;
+    req.preset.scaler = Some("lanczos,extra".into());
+    assert!(check(&req).is_err());
+}
+
+#[test]
+fn target_size_budgets_audio_and_muxing_and_disallows_video_copy() {
+    let mut req = sample();
+    req.project.assets[0].path = "input.mp4".into();
+    req.project.clips[0].duration = 15.;
+    let plan = |r: &Export| Plan::new(&r.project, &r.preset);
+    assert!(plan(&req).unwrap().can_copy(&req));
+    req.preset.target_mb = Some(25.);
+    assert!(plan(&req).is_err());
+    req.preset.mode = "target".into();
+    let p = plan(&req).unwrap();
+    assert_eq!(p.bytes, 25_000_000);
+    assert_eq!(p.driver, Some(Driver::Cpu));
+    assert!(!p.can_copy(&req));
+    let budget = (p.bitrate + plan::AUDIO_RATE) * 15 / 8;
+    assert!((24_600_000..24_625_000).contains(&budget));
+    for size in [
+        None,
+        Some(0.),
+        Some(-5.),
+        Some(0.1),
+        Some(9999.),
+        Some(f64::NAN),
+    ] {
+        req.preset.target_mb = size;
+        assert!(plan(&req).is_err());
+    }
+    req.preset.target_mb = None;
+    req.preset.mode = "lossless".into();
+    let p = plan(&req).unwrap();
+    assert_eq!(p.codec, "h264");
+    assert_eq!(p.driver, Some(Driver::Cpu));
+    assert!(!p.can_copy(&req));
+    req.preset.encoder = "amd".into();
+    assert!(plan(&req).is_err());
+}
+
+#[test]
 fn portrait_zoom_crops_before_scaling() {
     let mut req = sample();
     req.project.ratio = 9. / 16.;
@@ -316,6 +377,92 @@ fn video_digest(media: &Path) -> Result<Vec<u8>> {
         .output()?;
     assert!(digest.status.success() && digest.stdout.starts_with(b"SHA256="));
     Ok(digest.stdout)
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe"]
+fn lossless_preserves_scaled_frames_and_two_pass_uses_the_original() -> Result<()> {
+    use std::cell::RefCell;
+    let ffmpeg = Path::new("bin/ffmpeg.exe");
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("prueba con acento á.mp4");
+    let status = Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=24:d=1",
+            "-c:v",
+            "libx264",
+        ])
+        .arg(&input)
+        .status()?;
+    assert!(status.success());
+    let mut req = sample();
+    let asset = &mut req.project.assets[0];
+    asset.path = input.to_string_lossy().into_owned();
+    asset.codec = "h264".into();
+    (asset.width, asset.height, asset.fps, asset.duration) = (320, 180, 24., 1.);
+    req.project.clips[0].duration = 1.;
+    let encoders = Encoders::new(ffmpeg);
+    let stop = AtomicBool::new(false);
+    let pixels = |file: &Path, filter: &str| -> Result<Vec<u8>> {
+        let result = Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args([
+                "-vf", filter, "-an", "-pix_fmt", "yuv420p", "-f", "hash", "-",
+            ])
+            .output()?;
+        assert!(result.status.success() && !result.stdout.is_empty());
+        Ok(result.stdout)
+    };
+    let original = pixels(&input, "null")?;
+    req.preset.mode = "lossless".into();
+    req.preset.width = Some(640);
+    for scaler in ["lanczos", "spline", "neighbor"] {
+        req.preset.scaler = Some(scaler.into());
+        let out = dir.path().join(format!("{scaler}.mp4"));
+        render(&encoders, &req, &out, &stop, |_| {})?;
+        let flags = if scaler == "neighbor" {
+            scaler.into()
+        } else {
+            format!("{scaler}+accurate_rnd")
+        };
+        let scale = format!("scale=640:360:flags={flags}:out_color_matrix=bt709:out_range=tv");
+        assert_eq!(pixels(&out, "null")?, pixels(&input, &scale)?, "{scaler}");
+    }
+    req.preset.width = None;
+    req.preset.scaler = None;
+    req.preset.mode = "target".into();
+    req.preset.target_mb = Some(0.08);
+    for codec in ["h264", "hevc", "av1"] {
+        req.preset.codec = codec.into();
+        let out = dir.path().join(format!("{codec}.mp4"));
+        let phases = RefCell::new(Vec::new());
+        render(&encoders, &req, &out, &stop, |p| {
+            phases.borrow_mut().push(p.phase)
+        })?;
+        let mut phases = phases.into_inner();
+        phases.dedup();
+        assert_eq!(phases, ["analysis", "secondPass", "publishing"]);
+        assert!(out.metadata()?.len() > 0);
+    }
+    assert_eq!(pixels(&input, "null")?, original);
+    let cancelled = dir.path().join("cancelled.mp4");
+    req.preset.codec = "h264".into();
+    let err = render(&encoders, &req, &cancelled, &stop, |p| {
+        if p.phase == "secondPass" {
+            stop.store(true, Ordering::Relaxed);
+        }
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("cancelada"));
+    assert!(!cancelled.exists());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 7);
+    Ok(())
 }
 
 #[test]

@@ -62,6 +62,10 @@ export interface Project {
 }
 export interface Preset {
   resolution: number
+  width?: number
+  height?: number
+  scaler?: string
+  targetMB?: number
   encoder: string
   codec: string
   mode: string

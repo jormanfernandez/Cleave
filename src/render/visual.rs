@@ -105,8 +105,8 @@ pub(super) fn layer(plan: &Plan, clip: &Clip, asset: &Asset) -> Result<Layer> {
     }
     if asset.kind == "image" || x.size != x.scaled || y.size != y.scaled {
         filters.push(format!(
-            "scale={}:{}:flags=lanczos:out_color_matrix=bt709:out_range=tv",
-            x.scaled, y.scaled
+            "scale={}:{}:flags={}:out_color_matrix=bt709:out_range=tv",
+            x.scaled, y.scaled, plan.scaler
         ));
     }
     filters.push(

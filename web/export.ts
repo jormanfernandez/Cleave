@@ -2,6 +2,7 @@ import { tr } from './i18n.mjs'
 import type { Project, Preset, Job } from './types'
 import { $, api, bytes, clock, dialog, html, icon, input, modal, videoRate } from './common'
 import { titleImages } from './titleImages'
+import { bindSettings, settingsMarkup } from './exportSettings'
 import * as T from './timeline.mjs'
 
 interface Encoder {
@@ -14,8 +15,8 @@ interface Estimate {
   width: number
   height: number
   codec: string
-  bitrate: number
-  bytes: number
+  bitrate: number | null
+  bytes: number | null
   fps: number
   encoders: { preferred: Encoder['id'] | 'cpu'; hardware: Encoder[] }
 }
@@ -55,6 +56,7 @@ async function poll() {
     const percent = Math.floor(current.progress * 100)
     $('bar').style.width = percent + '%'
     $('pct').textContent = percent + ' %'
+    $('phase').textContent = current.message
     window.setTimeout(poll, 500)
   } catch (e) {
     failure(e)
@@ -68,6 +70,7 @@ function progress() {
   modal(
     tr('exportingMP4'),
     `<p class="wrap">${html(current?.output)}</p>
+    <b id="phase" role="status">${html(current?.message)}</b>
     <div class="progress"><div id="bar"></div></div><div class="line"><b id="pct">0 %</b><small>${tr('safeCancel')}</small></div>
     <div class="actions"><button class="border" id="stop">${tr('cancelExport')}</button></div>`,
   )
@@ -80,17 +83,12 @@ function progress() {
   }
   void poll()
 }
-function preset(): Preset {
-  return {
-    resolution: +input('resolution').value,
-    encoder: input('encoder').value,
-    codec: input('codec').value,
-    mode: input('mode').value,
-  }
-}
-
 function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) {
   const select = $<HTMLSelectElement>('encoder')
+  if (select.disabled) {
+    $('encoderHint').hidden = true
+    return true
+  }
   const selected = select.value
   const best = hardware.find((e) => e.id === preferred)
   const options = hardware.map((e) => {
@@ -121,56 +119,74 @@ function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) 
   return !unavailable
 }
 
+function showEstimate(est: Estimate, options: Preset, duration: number) {
+  const size = est.bytes === null ? tr('variableSize') : '≈ ' + bytes(est.bytes)
+  const rate = est.bitrate === null ? '' : (est.bitrate / 1e6).toFixed(2) + ' Mb/s · '
+  const lowRate = options.mode === 'target' && est.bitrate !== null &&
+    est.bitrate / (est.width * est.height * est.fps) < 0.04
+  const panel = $('estimate')
+  if (est.bytes !== null && options.mode !== 'target') panel.dataset.bytes = String(est.bytes)
+  panel.innerHTML =
+    `<div class="line"><b>${est.width} × ${est.height} · ${videoRate(est.fps)}</b><strong>${size}</strong></div>
+    <p>MP4 · ${est.codec.toUpperCase()} · ${rate}${tr('stereo')}</p>
+    <small>${tr('duration')} ${clock(duration)}</small>
+    ${lowRate ? `<p class="rate-warning">${tr('lowRate')}</p>` : ''}`
+}
+
 export function showExport(project: Project) {
   if (busy) return
-  const resolution = T.dimensions(project).join(' × ')
-  const native = project.canvasShortSide ? tr('canvas') : tr('source')
   modal(
     tr('exportVideo'),
-    `<div class="pair">
-    <label class="stack">${tr('resolution')}<select id="resolution"><option value="0">${native} · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
-    <label class="stack">${tr('codec')}<select id="codec"><option value="auto">${tr('matchSource')}</option><option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option></select></label>
-    <label class="stack">${tr('profile')}<select id="mode"><option value="balanced">${tr('balanced')}</option><option value="quality">${tr('quality')}</option><option value="small">${tr('small')}</option></select></label>
-    <label class="stack">${tr('encoder')}<select id="encoder"><option value="auto">${tr('auto')}</option><option value="cpu">CPU · Software</option></select></label></div>
+    `${settingsMarkup(project)}
     <p id="encoderHint" role="status">${tr('checking')}</p>
-    <div class="summary" id="estimate"></div><small>${tr('estimateHint')}</small>
+    <div class="summary" id="estimate" role="status"></div><small id="estimateHint">${tr('estimateHint')}</small>
     <div class="actions"><button id="back">${tr('cancel')}</button><button disabled class="primary" id="saveVideo">${icon('ArrowUpFromLine')} ${tr('saveMP4')}</button></div>`,
   )
-  const update = async () => {
+  let timer = 0
+  let ready: { options: Preset; size: [number, number] } | undefined
+  function update(typing = false) {
+    window.clearTimeout(timer)
     const id = ++request
+    ready = undefined
     button('saveVideo').disabled = true
     $('estimate').setAttribute('aria-busy', 'true')
+    if (typing) timer = window.setTimeout(() => void estimate(id), 180)
+    else void estimate(id)
+  }
+  async function estimate(id: number) {
+    if (id !== request || !$('estimate')) return
     try {
-      const est = await api<Estimate>('estimate', { project, preset: preset(), titles: {} })
+      const options = preset()
+      const est = await api<Estimate>('estimate', { project, preset: options, titles: {} })
       if (id !== request || !$('estimate')) return
       const valid = updateEncoders(est)
-      $('estimate').innerHTML =
-        `<div class="line"><b>${est.width} × ${est.height} · ${videoRate(est.fps)}</b><strong>≈ ${bytes(est.bytes)}</strong></div>
-        <p>MP4 · ${est.codec.toUpperCase()} · ${(est.bitrate / 1e6).toFixed(2)} Mb/s · ${tr('stereo')}</p>
-        <small>${tr('duration')} ${clock(T.length(project))}</small>`
+      showEstimate(est, options, T.length(project))
+      if (valid) ready = { options, size: [est.width, est.height] }
       button('saveVideo').disabled = !valid
     } catch (e) {
       if (id === request && $('estimate')) {
         $('encoderHint').hidden = true
-        $('estimate').textContent = String(e)
+        $('estimate').textContent = e instanceof Error ? e.message : String(e)
       }
     } finally {
       if (id === request && $('estimate')) $('estimate').setAttribute('aria-busy', 'false')
     }
   }
-  dialog.querySelectorAll('select').forEach((el) => (el.onchange = update))
+  const preset = bindSettings(project, update)
   $('back').onclick = () => dialog.close()
   $('saveVideo').onclick = async () => {
-    const options = preset()
+    if (!ready || busy) return
+    const { options, size } = ready
     button('saveVideo').disabled = true
+    $<HTMLFieldSetElement>('exportSettings').disabled = button('back').disabled = true
     lock(true)
     try {
-      const { titles, regions } = await titleImages(project, options.resolution)
+      const { titles, regions } = await titleImages(project, size)
       current = await api<Job | undefined>('export', { project, preset: options, titles, regions })
       if (current) progress()
       else {
         lock(false)
-        button('saveVideo').disabled = false
+        $<HTMLFieldSetElement>('exportSettings').disabled = button('back').disabled = button('saveVideo').disabled = false
       }
     } catch (e) {
       failure(e)

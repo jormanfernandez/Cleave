@@ -130,12 +130,11 @@ export function apply(p: Project, items: Change[], exclusive: boolean) {
   p.clips = p.clips.filter(c => !removed.has(c.id))
   if (exclusive) exclusiveTitles(p)
   T.validate(p)
-  const report = measure(p, 0, p.clips.filter(c => changed.has(c.id)))
+  const report = measure(p, T.dimensions(p), p.clips.filter(c => changed.has(c.id)))
   return { project: p, titles: report, removed: [...removed] }
 }
 
-export function measure(p: Project, resolution: number, clips = p.clips) {
-  const [width, height] = T.dimensions(p, resolution)
+export function measure(p: Project, [width, height]: [number, number], clips = p.clips) {
   const ctx = document.createElement('canvas').getContext('2d')!
   return clips.filter(c => !c.asset).map(c => {
     const { bounds } = titleLayout(c, { width, height }, ctx)

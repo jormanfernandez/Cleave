@@ -1,0 +1,4 @@
+{"id":1,"op":"estimate","preset":{"resolution":0,"width":1920,"scaler":"lanczos","codec":"h264","encoder":"cpu","mode":"lossless"}}
+{"id":2,"op":"export","name":"escalado-1920.mp4","preset":{"resolution":0,"width":1920,"scaler":"lanczos","codec":"h264","encoder":"cpu","mode":"lossless"}}
+{"id":3,"op":"wait"}
+{"id":4,"op":"export.verify","checkAudio":true}

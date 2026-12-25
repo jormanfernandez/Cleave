@@ -3,6 +3,7 @@
 
 mod adapters;
 mod graph;
+mod passes;
 mod plan;
 mod process;
 mod retry;
@@ -29,7 +30,15 @@ pub fn estimate(
 ) -> Result<serde_json::Value> {
     let plan = Plan::new(project, preset)?;
     let mut value = serde_json::to_value(&plan)?;
-    value["encoders"] = encoders.options(&plan.codec);
+    value["encoders"] = if matches!(preset.mode.as_str(), "target" | "lossless") {
+        serde_json::json!({"preferred": Driver::Cpu, "hardware": []})
+    } else {
+        encoders.options(&plan.codec)
+    };
+    if preset.mode == "lossless" {
+        value["bytes"] = serde_json::Value::Null;
+        value["bitrate"] = serde_json::Value::Null;
+    }
     Ok(value)
 }
 
@@ -76,7 +85,7 @@ pub(crate) fn preview(
         "empty_output_stream",
     ]);
     let path = if still {
-        graph::VideoPath::Still
+        graph::VideoPath::VideoOnly
     } else {
         graph::VideoPath::Compose(None)
     };
@@ -160,16 +169,15 @@ pub fn render(
         })?
     };
     ensure!(!cancelled.load(Ordering::Relaxed), "Exportación cancelada");
-    ensure!(
-        stage.as_file().metadata()?.len() > 0,
-        "FFmpeg no generó datos"
-    );
+    let size = stage.as_file().metadata()?.len();
+    ensure!(size > 0, "FFmpeg no generó datos");
     let result = format!(
-        "{} × {} · {} · {} · AAC estéreo",
+        "{} × {} · {} · {} · AAC estéreo · {:.2} MB",
         render.plan.width,
         render.plan.height,
         render.plan.codec.to_uppercase(),
-        engine
+        engine,
+        size as f64 / 1_000_000.
     );
     progress(Progress {
         fraction: 0.995,
@@ -222,11 +230,11 @@ impl Render<'_> {
             let part = self.temp.join(&name);
             let start = self.plan.time(range.start);
             let duration = self.plan.time(range.end - range.start);
-            let report = |t: f64| {
+            let report = |t: f64, phase| {
                 let share = if multiple { 0.94 } else { 0.995 };
                 progress(Progress {
                     fraction: share * (start + t.min(duration)) / seconds,
-                    phase: if copy { "copying" } else { "encoding" },
+                    phase,
                     engine: if copy {
                         "Video sin recodificar"
                     } else {
@@ -234,14 +242,20 @@ impl Render<'_> {
                     },
                 });
             };
-            on_gpu = self.encode(
-                range.clone(),
-                driver,
-                copy,
-                direct.as_deref(),
-                multiple.then_some(&part),
-                report,
-            )?;
+            let segment = multiple.then_some(part.as_path());
+            if self.request.preset.mode == "target" {
+                self.two_pass(range.clone(), segment, report)?;
+            } else {
+                let phase = if copy { "copying" } else { "encoding" };
+                on_gpu = self.encode(
+                    range.clone(),
+                    driver,
+                    copy,
+                    direct.as_deref(),
+                    segment,
+                    |t| report(t, phase),
+                )?;
+            }
             manifest.push_str(&format!("file '{name}'\nduration {duration:.9}\n"));
         }
         if multiple {
@@ -302,7 +316,7 @@ impl Render<'_> {
         if (w, h) == (a.width, a.height) {
             return Some("setsar=1".into());
         }
-        if self.request.preset.mode == "quality" {
+        if self.request.preset.mode == "quality" || self.request.preset.scaler.is_some() {
             return None;
         }
         driver.scale(w, h)
@@ -335,7 +349,7 @@ impl Render<'_> {
                     &mut cmd,
                     &self.plan,
                     driver,
-                    self.request.preset.mode == "quality",
+                    &self.request.preset.mode,
                     matches!(video, VideoPath::Direct(..)),
                 );
             }

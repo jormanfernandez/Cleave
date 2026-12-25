@@ -1,0 +1,4 @@
+{"id":1,"op":"estimate","preset":{"resolution":0,"codec":"h264","encoder":"cpu","mode":"target","targetMB":25}}
+{"id":2,"op":"export","name":"optimizado-25mb.mp4","preset":{"resolution":0,"codec":"h264","encoder":"cpu","mode":"target","targetMB":25}}
+{"id":3,"op":"wait"}
+{"id":4,"op":"export.verify","checkAudio":true}

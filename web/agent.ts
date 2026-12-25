@@ -8,15 +8,15 @@ type Request =
   | { action: 'draft'; asset?: Asset; name?: string }
   | { action: 'insert'; project: Project; placement: MediaPlacement }
   | { action: 'apply'; project: Project; items: Parameters<typeof apply>[1]; exclusive: boolean }
-  | { action: 'images'; project: Project; resolution: number; measure?: boolean }
+  | { action: 'images'; project: Project; size: [number, number]; measure?: boolean }
 
 async function prepare(input: Request) {
   switch (input.action) {
     case 'insert': return place(input.project, input.placement)
     case 'apply': return apply(input.project, input.items, input.exclusive)
     case 'images': {
-      const images = await titleImages(input.project, input.resolution)
-      return input.measure ? { ...images, layout: measure(input.project, input.resolution) } : images
+      const images = await titleImages(input.project, input.size)
+      return input.measure ? { ...images, layout: measure(input.project, input.size) } : images
     }
     case 'draft': {
       const p = input.name ? project(input.name) : draft()

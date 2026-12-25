@@ -6,11 +6,14 @@ El ejecutable de Windows admite un proceso local con stdin y stdout. Para editar
 2. Declará las rutas con `--input` y `--output-dir`. Para registrar el trabajo en Proyectos agregá `--library` y usá `project.save`. Para retomar una edición usá `--project-id` y `project.open` con todas sus fuentes autorizadas.
 3. Con `media.sample` inspeccioná imagen, tiempos y audio. `media.add` agrega archivos a Medios, `media.insert` crea clips y `media.export` entrega originales, capturas PNG, audio WAV o fragmentos MP4.
 4. Para cambios de texto, `titles.apply` admite claves estables, correcciones parciales y `dryRun`. Revisá `clipped` y usá `project.preview` para mirar el resultado. Comprobá la revisión antes de guardar.
-5. Tras `export`, esperá `state: "done"` con `wait` o `job`. Revisá `export.verify` y sus páginas. Ante un error, corregí el pedido antes de guardar o exportar.
+5. Reutilizá el mismo `preset` en `estimate`, `project.preview` y `export`. Para escalar con la proporción del lienzo, indicá `resolution: 0` y un lado par en `width` o `height`. Para reducir el peso a la resolución del lienzo, omití ambos lados y usá `resolution: 0`, `mode: "target"` y `targetMB`.
+6. Tras `export`, esperá `state: "done"` con `wait` o `job`. Revisá `export.verify` y sus páginas. Si hay un límite de subida, compará `result.bytes` con ese límite. Ante un error, corregí el pedido antes de guardar o exportar.
 
 ## Ejemplos
 
 [Cliente PowerShell 7](scripts/Invoke-CleaveAgent.ps1) · [Agregar y exportar recursos](docs/examples/medios.jsonl) · [Revisar, titular y exportar](docs/examples/partida.jsonl)
+
+[Escalar a 1920 px de ancho](docs/examples/escalado.jsonl) · [Video Optimizer con objetivo de 25 MB](docs/examples/video-optimizer.jsonl)
 
 ## Desarrollo
 

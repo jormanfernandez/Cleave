@@ -180,6 +180,19 @@ test('portrait, square, manual and original exports use even dimensions', () => 
   p.ratio = 4 / 5
   assert.deepEqual(T.dimensions(p, 1440), [1440, 1800])
 })
+
+test('custom exports derive either side from the crop, without accumulating rounding error', () => {
+  const { a, c, p } = sample()
+  Object.assign(a, { width: 1408, height: 1190 })
+  T.cropToCanvas(p, c, a, [0, 0, 426 / 1408, 382 / 1190])
+  assert.deepEqual(T.proportionalSize(p, 'width', 1964), [1964, 1616])
+  assert.deepEqual(T.proportionalSize(p, 'height', 1080), [1312, 1080])
+  assert.deepEqual(T.proportionalSize(p, 'width', 1963), [1964, 1616])
+  assert.deepEqual(T.dimensions(p), [982, 808])
+  T.setRatio(p, 9 / 16)
+  assert.deepEqual(T.proportionalSize(p, 'width', 1080), [1080, 1920])
+  assert.deepEqual(T.proportionalSize(p, 'height', 1920), [1080, 1920])
+})
 test('images and titles can extend the edit and have independent lengths', () => {
   const { p } = sample()
   const image = { id: 'b', kind: 'image', audio: [] }

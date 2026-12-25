@@ -18,20 +18,24 @@ pub(crate) struct Plan {
     pub frames: u64,
     #[serde(skip)]
     pub(super) driver: Option<Driver>,
+    #[serde(skip)]
+    pub(super) scaler: &'static str,
 }
 
 impl Plan {
     pub fn new(project: &Project, preset: &Preset) -> Result<Self> {
-        let driver = Driver::selection(&preset.encoder)?;
+        let driver = encoder(preset)?;
+        let scaler = scale_filter(preset)?;
         let video = project.assets.iter().find(|a| a.kind == "video");
         let source = video.or_else(|| project.assets.iter().find(|a| a.kind == "image"));
-        let (width, height) = dimensions(project, source, preset.resolution)?;
+        let (width, height) = dimensions(project, source, preset)?;
         let fps = video.map(|v| v.fps).filter(|&f| f > 0.).unwrap_or(30.);
         ensure!(
             (1.0..=240.0).contains(&fps),
             "Frecuencia de video fuera del rango de 1 a 240 fps"
         );
         let codec = match preset.codec.as_str() {
+            "auto" if preset.mode == "lossless" => "h264",
             "auto" => match video.map(|a| a.codec.as_str()) {
                 Some("av1") => "av1",
                 Some("hevc" | "h265") => "hevc",
@@ -40,30 +44,29 @@ impl Plan {
             "h264" | "hevc" | "av1" => &preset.codec,
             _ => bail!("Códec de salida no válido"),
         };
-        let bitrate = target_rate(video, width, height, fps, codec, &preset.mode)?;
-        let mut duration = 0_f64;
         ensure!(
-            (0.0..=4.).contains(&project.master)
-                && project.tracks.iter().all(|t| (0.0..=4.).contains(&t.gain)),
-            "Volumen fuera de rango"
+            preset.mode != "lossless" || codec == "h264",
+            "El video sin pérdida requiere H.264"
         );
-        for clip in &project.clips {
-            ensure!(
-                (0.0..=4.).contains(&clip.gain),
-                "Volumen del clip fuera de rango"
-            );
-            ensure!(
-                clip.start >= 0.
-                    && clip.offset >= 0.
-                    && clip.duration > 0.
-                    && (clip.start + clip.offset + clip.duration).is_finite(),
-                "Tiempo de clip inválido"
-            );
-            duration = duration.max(clip.start + clip.duration);
-        }
-        ensure!(duration <= 86_400., "El proyecto supera las 24 horas");
+        ensure!(
+            (preset.mode == "target") == preset.target_mb.is_some(),
+            "Revisa el tamaño objetivo en MB"
+        );
+        let duration = checked_duration(project)?;
         let frames = (duration * fps - 1e-6).ceil() as u64;
-        let bytes = ((bitrate + AUDIO_RATE) as f64 * frames as f64 / fps / 8.).round() as u64;
+        let seconds = frames as f64 / fps;
+        let (bitrate, bytes) = if let Some(mb) = preset.target_mb {
+            size_budget(mb, seconds)?
+        } else if preset.mode == "lossless" {
+            // The exact size of a lossless stream is unknown until encoding.
+            (0, 0)
+        } else {
+            let rate = target_rate(video, width, height, fps, codec, &preset.mode)?;
+            (
+                rate,
+                ((rate + AUDIO_RATE) as f64 * seconds / 8.).round() as u64,
+            )
+        };
         Ok(Self {
             width,
             height,
@@ -73,6 +76,7 @@ impl Plan {
             fps,
             frames,
             driver,
+            scaler,
         })
     }
 
@@ -122,7 +126,78 @@ impl Plan {
     }
 }
 
-fn dimensions(project: &Project, asset: Option<&Asset>, resolution: u32) -> Result<(u32, u32)> {
+fn checked_duration(project: &Project) -> Result<f64> {
+    let mut duration = 0_f64;
+    ensure!(
+        (0.0..=4.).contains(&project.master)
+            && project.tracks.iter().all(|t| (0.0..=4.).contains(&t.gain)),
+        "Volumen fuera de rango"
+    );
+    for clip in &project.clips {
+        ensure!(
+            (0.0..=4.).contains(&clip.gain),
+            "Volumen del clip fuera de rango"
+        );
+        ensure!(
+            clip.start >= 0.
+                && clip.offset >= 0.
+                && clip.duration > 0.
+                && (clip.start + clip.offset + clip.duration).is_finite(),
+            "Tiempo de clip inválido"
+        );
+        duration = duration.max(clip.start + clip.duration);
+    }
+    ensure!(duration <= 86_400., "El proyecto supera las 24 horas");
+    Ok(duration)
+}
+
+fn encoder(preset: &Preset) -> Result<Option<Driver>> {
+    let driver = Driver::selection(&preset.encoder)?;
+    if matches!(preset.mode.as_str(), "target" | "lossless") {
+        ensure!(
+            matches!(driver, None | Some(Driver::Cpu)),
+            "Este perfil requiere CPU"
+        );
+        return Ok(Some(Driver::Cpu));
+    }
+    Ok(driver)
+}
+
+fn scale_filter(preset: &Preset) -> Result<&'static str> {
+    match preset.scaler.as_deref() {
+        None | Some("lanczos") => Ok("lanczos+accurate_rnd"),
+        Some("spline") => Ok("spline+accurate_rnd"),
+        Some("neighbor") => Ok("neighbor"),
+        _ => bail!("Filtro de escala inválido"),
+    }
+}
+
+fn size_budget(mb: f64, seconds: f64) -> Result<(u64, u64)> {
+    ensure!(
+        mb.is_finite() && mb > 0. && seconds > 0.,
+        "Revisa el tamaño objetivo en MB"
+    );
+    let bytes = mb * 1_000_000.;
+    // Leave space for MP4 headers, sample tables and AAC. Encoders use whole kb/s.
+    let rate = ((bytes * 0.985 - 2048.) * 8. / seconds - AUDIO_RATE as f64) / 1000.;
+    ensure!(
+        rate >= 64.,
+        "El tamaño objetivo es demasiado pequeño para esta duración"
+    );
+    ensure!(
+        rate <= 240_000.,
+        "El tamaño objetivo supera el límite de 240 Mb/s"
+    );
+    Ok((rate.floor() as u64 * 1000, bytes.round() as u64))
+}
+
+// Match timeline.mjs even at odd-pixel boundaries after normalizing margins.
+fn even(x: f64) -> u32 {
+    ((x / 2. + 1e-8).round().max(1.) * 2.) as u32
+}
+
+fn dimensions(project: &Project, asset: Option<&Asset>, preset: &Preset) -> Result<(u32, u32)> {
+    let resolution = preset.resolution;
     let ratio = project.ratio;
     ensure!(
         matches!(resolution, 0 | 720 | 1080 | 1440 | 2160),
@@ -143,13 +218,24 @@ fn dimensions(project: &Project, asset: Option<&Asset>, resolution: u32) -> Resu
     } else {
         resolution as f64
     };
-    // Match timeline.mjs even at odd-pixel boundaries after normalizing margins.
-    let even = |x: f64| ((x / 2. + 1e-8).round().max(1.) * 2.) as u32;
-    let (width, height) = if ratio >= 1. {
-        (even(short * ratio), even(short))
-    } else {
-        (even(short), even(short / ratio))
+    let (width, height) = match (preset.width, preset.height) {
+        (None, None) if ratio >= 1. => (even(short * ratio), even(short)),
+        (None, None) => (even(short), even(short / ratio)),
+        _ if resolution != 0 => bail!("Elige una resolución o dimensiones personalizadas"),
+        (Some(w), None) => (w, even(w as f64 / ratio)),
+        (None, Some(h)) => (even(h as f64 * ratio), h),
+        (Some(w), Some(h)) => {
+            ensure!(
+                even(w as f64 / ratio) == h || even(h as f64 * ratio) == w,
+                "Las dimensiones deben mantener la proporción del lienzo"
+            );
+            (w, h)
+        }
     };
+    ensure!(
+        width % 2 == 0 && height % 2 == 0,
+        "El ancho y el alto deben ser pares"
+    );
     ensure!(
         (2..=8192).contains(&width)
             && (2..=8192).contains(&height)

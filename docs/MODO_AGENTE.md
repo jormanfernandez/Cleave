@@ -11,20 +11,42 @@ En PowerShell 7, desde la carpeta de Cleave, consultá el propio ejecutable. `ca
     ForEach-Object { $_ | ConvertFrom-Json }
 ```
 
-## Dos recorridos listos para probar
+## Ejemplos listos para probar
 
-Elegí un video **con audio de al menos cuatro segundos** y una carpeta de salida existente. Usá una carpeta vacía para cada ejecución. Los ejemplos no guardan proyectos en la biblioteca. [El cliente PowerShell](../scripts/Invoke-CleaveAgent.ps1) envía cada línea después de recibir la respuesta anterior y se detiene ante errores. PowerShell solo es necesario para usar ese cliente.
+Elegí un video y una carpeta de salida local existente. Los ejemplos no guardan proyectos en la biblioteca ni sobrescriben archivos. El [cliente PowerShell 7](../scripts/Invoke-CleaveAgent.ps1) envía cada línea después de recibir la respuesta anterior y se detiene ante errores. Si usás otro cliente, enviá las mismas solicitudes JSONL al ejecutable.
 
 ```powershell
 $video = 'D:\Clips\prueba.mp4'
-$destino = 'D:\Clips\Revision'
-.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\medios.jsonl
+$destino = 'D:\Clips\Salidas'
 ```
+
+### Escalado y Video Optimizer
+
+Cada ejemplo procesa la entrada completa desde el original. Ejecutá el que te interese con las variables anteriores. Si solo querés calcular la salida, enviá únicamente la primera línea del JSONL.
+
+| Ejemplo | Parámetros principales | Salida |
+| --- | --- | --- |
+| [Escalado](examples/escalado.jsonl) · [Ver captura](images/escalado.png) | `width: 1920`, `scaler: "lanczos"`, `mode: "lossless"` | `escalado-1920.mp4` con alto proporcional. La codificación H.264 sin pérdida puede generar archivos grandes. |
+| [Video Optimizer](examples/video-optimizer.jsonl) · [Ver captura](images/video-optimizer.png) | `resolution: 0`, `mode: "target"`, `targetMB: 25` | `optimizado-25mb.mp4` a la resolución del lienzo con dos pasadas de H.264. |
+
+```powershell
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\escalado.jsonl
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer.jsonl
+```
+
+Los dos archivos siguen la secuencia `estimate` → `export` → `wait` → `export.verify`. Para adaptar una receta, cambiá el mismo `preset` en las dos primeras solicitudes. Usá un `name` nuevo en `export` si el destino ya existe. Para procesar un recorte guardado, abrí primero el proyecto mediante `project.open` en la misma sesión. Un único `--input` sin proyecto toma el archivo entero.
+
+Con el video sintético de 24 segundos de las capturas, ambos MP4 conservaron 720 fotogramas a 30 fps y audio AAC estéreo. En la última respuesta, `result.ok` fue `true`. Para el objetivo de 25 MB, `result.bytes` fue `24707318`. Esa verificación comprueba la estructura del MP4. Si el peso es un requisito, compará los bytes reales con el límite antes de entregar el archivo.
+
+### Medios, títulos y montaje
+
+Para estos dos recorridos elegí un video **con audio de al menos cuatro segundos**.
 
 - [medios.jsonl](examples/medios.jsonl) agrega el video a Medios, inserta cuatro segundos con audio vinculado, exporta una captura, un audio y un recorte, y coloca la captura en otra pista. Muestra el montaje en tres momentos.
 - [partida.jsonl](examples/partida.jsonl) analiza los primeros cuatro segundos, coloca dos comentarios, simula una corrección, la aplica, revisa el resultado y **exporta el video entero**. Para revisar sin exportar, usá solo las primeras nueve líneas. Adaptá los tiempos y los textos a la jugada real.
 
 ```powershell
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\medios.jsonl
 .\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\partida.jsonl
 ```
 
@@ -119,10 +141,20 @@ Elegí un modo por solicitud. `titles` admite claves o ID y pide por defecto los
 ```
 
 - `estimate` y `export` aceptan el montaje activo o un objeto `project` completo. Si se omiten ambos, se usa un `draft` de una sola entrada. La operación `draft` devuelve directamente el objeto. Los medios de un proyecto externo deben coincidir en ruta y tamaño con las entradas autorizadas.
-- Cada solicitud elige su `preset`. Omitirlo conserva la resolución, el códec de referencia, el motor automático y el modo `balanced`. Si lo enviás, incluí `resolution` (0, 720, 1080, 1440 o 2160), `codec` (auto, av1, hevc o h264), `encoder` (auto, amd, nvidia, intel o cpu) y `mode` (balanced, quality o small).
+- Cada solicitud elige su `preset`. Omitirlo conserva la resolución, el códec de referencia, el motor automático y el modo `balanced`. Si lo enviás, incluí `resolution` (0, 720, 1080, 1440 o 2160), `codec` (auto, av1, hevc o h264), `encoder` (auto, amd, nvidia, intel o cpu) y `mode` (balanced, quality, small, target o lossless).
 - `resolution: 0` usa el tamaño del lienzo. Si el proyecto trae `canvasShortSide`, conservá ese campo junto con `ratio` para mantener el tamaño del recorte. Sin ese campo se usa el lado corto del primer video o imagen. Una resolución explícita cambia el tamaño de esa exportación y conserva la proporción.
+- Para personalizar la salida, usá `resolution: 0` y agregá `width` o `height` en píxeles pares. Cleave calcula la otra dimensión según el lienzo. Si enviás ambas deben respetar la proporción. El campo opcional `scaler` admite `lanczos`, `spline` o `neighbor`. Usá el mismo preset en la estimación, vista previa y exportación.
+- `mode: "target"` requiere `targetMB` positivo en MB decimales. Incluye el audio y una reserva para el contenedor. El objetivo es aproximado. Las fases `analysis` y `secondPass` se repiten por segmento. `export.verify` devuelve los bytes reales.
+- `mode: "lossless"` conserva sin pérdida los fotogramas ya procesados en SDR de 8 bits, con H.264 (`codec` auto o h264). El audio sigue en AAC. Como el tamaño es variable, `estimate` devuelve `null` para `bytes` y `bitrate`. Tanto `lossless` como `target` usan CPU (`encoder` auto o cpu).
 - `export` inicia el trabajo. `job` consulta `jobId`, `state`, `phase`, `engine`, `progress` de 0 a 1 y `output`. `cancel` solicita cancelar. `wait` bloquea nuevas solicitudes hasta que termine, así que usá `job` si tenés que poder cancelar. Solo hay un trabajo activo y se conserva el estado del último. Para identificarlo agregá `jobId` a la consulta, cancelación, espera o verificación.
 - **El MP4 está listo cuando `state` es `done`.** `export.verify` contrasta el contenedor, resolución, duración, códec, cadencia de video recodificado y audio AAC estéreo con el plan del último trabajo. `checkAudio` informa señal por canal en tres ventanas. El silencio puede ser intencional. `checkTitles` compara el color de los píxeles de las letras en el centro temporal de cada título visible. Si `next` es numérico, repetí con ese `offset`. Revisá `ok` en cada página. Es un control por muestreo y puede fallar con texto diminuto u oculto por otra capa. La sincronización y el sentido del chiste necesitan revisión audiovisual.
+
+Si querés cambiar una sola medida, el primer ejemplo fija el alto en 1080 px y calcula el ancho. El segundo conserva la resolución del lienzo y estima una compresión a 30 MB con HEVC.
+
+```jsonl
+{"op":"estimate","preset":{"resolution":0,"height":1080,"scaler":"spline","codec":"h264","encoder":"cpu","mode":"quality"}}
+{"op":"estimate","preset":{"resolution":0,"codec":"hevc","encoder":"cpu","mode":"target","targetMB":30}}
+```
 
 ## Recuperación de errores
 

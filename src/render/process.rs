@@ -13,6 +13,13 @@ use std::{
 };
 
 pub(super) fn command(ffmpeg: &Path) -> Command {
+    let mut cmd = analysis_command(ffmpeg);
+    cmd.args(["-abort_on", "empty_output_stream"]);
+    cmd
+}
+
+// libaom writes statistics but emits no video packets during analysis.
+pub(super) fn analysis_command(ffmpeg: &Path) -> Command {
     let mut cmd = Command::new(ffmpeg);
     #[cfg(windows)]
     {
@@ -25,8 +32,6 @@ pub(super) fn command(ffmpeg: &Path) -> Command {
         "-loglevel",
         "error",
         "-xerror",
-        "-abort_on",
-        "empty_output_stream",
         "-nostats",
         "-stats_period",
         "0.25",
@@ -41,9 +46,10 @@ pub(super) fn encode(
     cmd: &mut Command,
     plan: &Plan,
     driver: super::adapters::Driver,
-    quality: bool,
+    mode: &str,
     direct: bool,
 ) {
+    let quality = matches!(mode, "quality" | "target" | "lossless");
     driver.encode(cmd, &plan.codec, quality, direct);
     // A second CFR pass can duplicate trailing frames after overlays.
     cmd.args(["-fps_mode:v", "passthrough"]);
@@ -57,13 +63,20 @@ pub(super) fn encode(
     if plan.codec == "hevc" {
         cmd.args(["-tag:v", "hvc1"]);
     }
+    if mode == "lossless" {
+        cmd.args(["-qp", "0"]);
+    } else {
+        cmd.args(["-b:v", &plan.bitrate.to_string()]);
+        if mode != "target" {
+            cmd.args([
+                "-maxrate",
+                &(plan.bitrate * 3 / 2).to_string(),
+                "-bufsize",
+                &(plan.bitrate * 2).to_string(),
+            ]);
+        }
+    }
     cmd.args([
-        "-b:v",
-        &plan.bitrate.to_string(),
-        "-maxrate",
-        &(plan.bitrate * 3 / 2).to_string(),
-        "-bufsize",
-        &(plan.bitrate * 2).to_string(),
         "-g",
         &(plan.fps * 2.).round().to_string(),
         "-colorspace",

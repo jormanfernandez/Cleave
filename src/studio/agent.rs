@@ -142,6 +142,10 @@ impl Session {
         }
         let preset = preset.unwrap_or_else(|| Preset {
             resolution: 0,
+            width: None,
+            height: None,
+            scaler: None,
+            target_mb: None,
             codec: "auto".into(),
             encoder: "auto".into(),
             mode: "balanced".into(),
@@ -158,8 +162,9 @@ impl Session {
         if !req.project.clips.iter().any(|c| c.asset.is_empty()) {
             return Ok(vec![]);
         }
+        let plan = crate::render::Plan::new(&req.project, &req.preset)?;
         let images: Images = self.canvas(json!({
-            "action":"images","project":req.project,"resolution":req.preset.resolution,"measure":measure
+            "action":"images","project":req.project,"size":[plan.width, plan.height],"measure":measure
         }))?;
         req.titles = images.titles;
         req.regions = images.regions;

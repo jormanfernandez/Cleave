@@ -185,6 +185,14 @@ impl Studio {
                 job.phase = v.phase.into();
                 job.message = match v.phase {
                     "copying" => lang.pick("Copiando video…", "Copying video…"),
+                    "analysis" => lang.pick(
+                        "Pasada 1 de 2 · Analizando video…",
+                        "Pass 1 of 2 · Analyzing video…",
+                    ),
+                    "secondPass" => lang.pick(
+                        "Pasada 2 de 2 · Codificando video…",
+                        "Pass 2 of 2 · Encoding video…",
+                    ),
                     "joining" => lang.pick("Uniendo segmentos…", "Joining segments…"),
                     "publishing" => lang.pick("Guardando MP4…", "Saving MP4…"),
                     _ => lang.pick("Codificando video…", "Encoding video…"),

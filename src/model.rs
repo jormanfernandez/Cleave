@@ -122,6 +122,14 @@ impl Project {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preset {
     pub resolution: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scaler: Option<String>,
+    #[serde(default, rename = "targetMB", skip_serializing_if = "Option::is_none")]
+    pub target_mb: Option<f64>,
     pub encoder: String,
     pub codec: String,
     pub mode: String,

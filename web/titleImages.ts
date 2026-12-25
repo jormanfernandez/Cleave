@@ -1,10 +1,9 @@
 import type { Project } from './types'
 import { tr } from './i18n.mjs'
 import { titlePng } from './preview'
-import { dimensions, track } from './timeline.mjs'
+import { track } from './timeline.mjs'
 
-export async function titleImages(project: Project, resolution: number) {
-  const [w, h] = dimensions(project, resolution)
+export async function titleImages(project: Project, [w, h]: [number, number]) {
   const titles: Record<string, string> = {}
   const regions: Record<string, number[]> = {}
   const seen = new Map<string, string>()
