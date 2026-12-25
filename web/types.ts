@@ -53,6 +53,7 @@ export interface Project {
   name: string
   notes: string
   ratio: number
+  canvasShortSide?: number
   master: number
   assets: Asset[]
   tracks: Track[]

@@ -133,6 +133,42 @@ test('overlapping layers use new tracks, same-lane collisions are rejected', () 
   other.track = c.track
   assert.throws(() => T.validate(p))
 })
+test('a canvas crop takes the source pixels, resets the transform and scales only on request', () => {
+  const { a, c, p } = sample()
+  Object.assign(a, { width: 1408, height: 1190 })
+  Object.assign(c, { x: 0.35, y: 0.34, zoom: 1.4, stretchX: 0.8, stretchY: 1.3 })
+  const audio = structuredClone(p.clips.slice(1))
+  T.cropToCanvas(p, c, a, [0, 0, 426 / 1408, 382 / 1190])
+  assert.deepEqual(T.dimensions(p), [982, 808])
+  assert.deepEqual(T.dimensions(p, 1080), [1312, 1080])
+  assert.deepEqual([c.x, c.y, c.zoom, c.stretchX, c.stretchY], [0.5, 0.5, 1, undefined, undefined])
+  T.cropToCanvas(p, c, a, [82 / 1408, 108 / 1190, ...c.crop.slice(2)])
+  assert.deepEqual(T.dimensions(p), [900, 700])
+  assert.deepEqual(p.clips.slice(1), audio)
+  T.resetCrop(p, c)
+  assert.deepEqual(T.dimensions(p), [1408, 1190])
+  assert.deepEqual(c.crop, [0, 0, 0, 0])
+  assert.equal(p.canvasShortSide, undefined)
+})
+
+test('preset framing preserves the exact ratio, manual formats clear the native crop size', () => {
+  const { a, c, p } = sample()
+  Object.assign(a, { width: 1280, height: 720 })
+  const margin = (1280 - 405) / 2560
+  T.cropToCanvas(p, c, a, [margin, 0, margin, 0])
+  assert.deepEqual(T.dimensions(p), [406, 720])
+  assert.deepEqual(T.dimensions(p, 1080), [1080, 1920])
+  T.setRatio(p, 1)
+  assert.deepEqual(T.dimensions(p), [720, 720])
+  T.resetCrop(p, c)
+  assert.equal(T.aspect(p), 1)
+  assert.throws(() => T.cropToCanvas(p, c, a, [0, 0, 0, 0.9]))
+  assert.throws(() => T.cropToCanvas(p, c, a, [0.5, 0, 0.49, 0]))
+  T.track(p, c).locked = true
+  assert.throws(() => T.cropToCanvas(p, c, a, [0.1, 0, 0.2, 0]))
+  assert.deepEqual(c.crop, [0, 0, 0, 0])
+})
+
 test('portrait, square, manual and original exports use even dimensions', () => {
   const { p } = sample()
   assert.deepEqual(T.dimensions(p), [2560, 1440])

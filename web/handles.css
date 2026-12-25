@@ -55,6 +55,9 @@
 #selection[data-mode='crop'] {
   --handle: #ffc37e;
 }
+#selection.cropping {
+  box-shadow: 0 0 0 100vmax #0c0907ad;
+}
 #selection[data-mode='crop']::before,
 #selection[data-mode='crop']::after {
   position: absolute;

@@ -25,8 +25,9 @@ fn axis(length: u32, canvas: u32, before: f64, after: f64, center: f64, scale: f
     let mid = length * (1. + before - after) / 2.;
     let from = (length * before).max(mid - center / scale);
     let to = (length * (1. - after)).min(mid + (canvas as f64 - center) / scale);
-    let start = (from / 2.).floor().max(0.) * 2.;
-    let end = ((to / 2.).ceil() * 2.).min(length);
+    // A normalized margin can land a fraction of an ulp past an even pixel.
+    let start = (from / 2. + 1e-8).floor().max(0.) * 2.;
+    let end = ((to / 2. - 1e-8).ceil() * 2.).min(length);
     let size = (end - start).max(1.);
     let position = ((center + (start - mid) * scale) / 2.).round() * 2.;
     let scaled = (size * scale / 2.).round().max(1.) * 2.;

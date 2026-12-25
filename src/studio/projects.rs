@@ -174,7 +174,7 @@ fn validate(p: &Project) -> Result<()> {
         "El proyecto supera el límite de medios, pistas o clips"
     );
     ensure!(
-        (p.ratio == 0. || (0.125..=8.).contains(&p.ratio))
+        p.valid_canvas()
             && (0.0..=4.).contains(&p.master)
             && p.markers.iter().all(|m| *m >= 0. && m.is_finite()),
         "Ajustes de proyecto inválidos"
@@ -663,6 +663,7 @@ mod tests {
             name: "Proyecto".into(),
             notes: String::new(),
             ratio: 0.,
+            canvas_short_side: None,
             master: 1.,
             assets: vec![],
             tracks: vec![],

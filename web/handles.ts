@@ -1,7 +1,7 @@
 import { tr } from './i18n.mjs'
 import type { Clip, Project } from './types'
 import { $, notify } from './common'
-import { clamp, dimensions, end, fps, length, track } from './timeline.mjs'
+import { clamp, cropDimensions, cropToCanvas, dimensions, end, fps, length, track } from './timeline.mjs'
 import { cropClip, pictureRect, resizeClip, titleLayout } from './geometry'
 import type { Preview } from './preview'
 
@@ -11,6 +11,7 @@ interface Host {
   time: () => number
   select: (id: string) => void
   edit: (fn: (p: Project) => void) => void
+  fitCanvas: () => boolean
   preview: Preview
 }
 
@@ -110,7 +111,7 @@ export class Handles {
     $('cropMode').setAttribute('aria-pressed', String(this.mode === 'crop'))
     this.outline(c)
   }
-  private outline(c: Clip, drag = false) {
+  private outline(c: Clip, drag = false, cropSize?: number[]) {
     const screen = this.canvas.getBoundingClientRect()
     const stage = this.stage.getBoundingClientRect()
     const rect = this.bounds(c, screen)
@@ -126,6 +127,7 @@ export class Handles {
     const height = clamp(top + rect.height + padY * 2 - y, 8, stage.height - y - 7)
     Object.assign(this.box.style, { left: px(x), top: px(y), width: px(width), height: px(height) })
     this.box.dataset.mode = this.mode
+    this.box.classList.toggle('cropping', !!cropSize)
     this.box.classList.toggle('title-layer', !c.asset)
     this.box.classList.toggle('compact-x', width < 42)
     this.box.classList.toggle('compact-y', height < 42)
@@ -133,8 +135,11 @@ export class Handles {
     label.hidden = !drag
     if (drag) {
       const [w, h] = dimensions(this.project)
-      label.textContent =
-        Math.round((rect.width * w) / screen.width) + ' × ' + Math.round((rect.height * h) / screen.height)
+      const size = cropSize ?? [
+        Math.round((rect.width * w) / screen.width),
+        Math.round((rect.height * h) / screen.height),
+      ]
+      label.textContent = size.join(' × ')
       label.style.top = y > 32 ? '-29px' : '8px'
     }
   }
@@ -160,6 +165,8 @@ export class Handles {
     const screen = this.canvas.getBoundingClientRect()
     const rect = this.bounds(c, screen)
     const source = this.source(c)
+    const fitCanvas = this.mode === 'crop' && this.host.fitCanvas() && !e.altKey
+    const cropping = this.mode === 'crop' && source && (handle !== 'move' || fitCanvas)
     const target = e.target as HTMLElement
     let draft: Clip | undefined
     const move = (m: PointerEvent) => {
@@ -167,12 +174,12 @@ export class Handles {
       const dx = m.clientX - e.clientX,
         dy = m.clientY - e.clientY
       if (!draft && Math.hypot(dx, dy) < 2) return
-      draft =
-        this.mode === 'crop' && source && handle !== 'move'
-          ? cropClip(c, screen, source, handle, dx, dy)
-          : resizeClip(c, screen, rect, handle, dx, dy, m.shiftKey)
-      this.host.preview.showDraft(draft)
-      this.outline(draft, true)
+      draft = cropping
+        ? cropClip(c, screen, source, handle, dx, dy, fitCanvas)
+        : resizeClip(c, screen, rect, handle, dx, dy, m.shiftKey)
+      // Keep the source under the pointer until the new canvas is committed.
+      if (!fitCanvas || handle === 'move') this.host.preview.showDraft(draft)
+      this.outline(draft, true, fitCanvas && source ? cropDimensions(source, draft.crop) : undefined)
     }
     const finish = (commit: boolean) => {
       target.removeEventListener('pointermove', move)
@@ -183,8 +190,12 @@ export class Handles {
       if (target.hasPointerCapture(e.pointerId)) target.releasePointerCapture(e.pointerId)
       if (!draft) return
       this.host.preview.showDraft()
-      if (commit && this.host.clip() === c) this.host.edit(() => Object.assign(c, draft))
-      else this.update()
+      const next = draft
+      if (!commit || this.host.clip() !== c) return this.update()
+      if (fitCanvas && source) {
+        if (next.crop.every((v, i) => v === c.crop[i])) return this.update()
+        this.host.edit((p) => cropToCanvas(p, c, source, next.crop))
+      } else this.host.edit(() => Object.assign(c, next))
     }
     const cancel = () => finish(false)
     const up = (ev: PointerEvent) => {

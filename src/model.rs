@@ -97,11 +97,26 @@ pub struct Project {
     pub name: String,
     pub notes: String,
     pub ratio: f64,
+    #[serde(
+        default,
+        rename = "canvasShortSide",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub canvas_short_side: Option<f64>,
     pub master: f64,
     pub assets: Vec<Asset>,
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
     pub markers: Vec<f64>,
+}
+
+impl Project {
+    pub fn valid_canvas(&self) -> bool {
+        (self.ratio == 0. || (0.125..=8.).contains(&self.ratio))
+            && self
+                .canvas_short_side
+                .is_none_or(|side| self.ratio > 0. && side > 0. && side <= 65_535.)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

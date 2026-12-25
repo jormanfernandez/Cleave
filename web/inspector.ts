@@ -49,6 +49,7 @@ function video(c: Clip) {
     ['vivid', tr('vivid')],
   ]
   return `<section><h3>${icon('Crop')} ${tr('cropping')} <small>%</small><button id="uncrop" title="${tr('resetCrop')}">${icon('RotateCcw')}</button></h3>
+    <label class="crop-canvas"><input type="checkbox" id="fitCanvas"> ${tr('matchCanvas')}</label>
     <div class="pair">${[tr('left'), tr('top'), tr('right'), tr('bottom')].map((v, i) => numberBox('crop' + i, v, c.crop[i] * 100, 98)).join('')}</div>
     <button id="cropEdit" class="border">${tr('framing')}</button></section>
     <section><h3>${icon('Palette')} ${tr('effects')}</h3>
@@ -67,6 +68,17 @@ export class Inspector {
   private tab = 'project'
   private root = $('settings')
   private last = ''
+  private layerOnly = ''
+  get fitCanvas() {
+    return !this.layerOnly
+  }
+  applyCrop(c: Clip, a: Asset, crop: number[], match = this.fitCanvas) {
+    this.host.edit((p) => {
+      if (match) T.cropToCanvas(p, c, a, crop)
+      else c.crop = crop
+      this.layerOnly = match ? '' : c.id
+    })
+  }
   constructor(private host: Host) {
     $('tabClip').onclick = () => this.show('clip')
     $('tabProject').onclick = $('ratio').onclick = () => this.show('project')
@@ -79,6 +91,7 @@ export class Inspector {
   }
   render() {
     const c = this.host.clip()
+    if (c?.id !== this.layerOnly) this.layerOnly = ''
     if (!c) this.tab = 'project'
     const useClip = this.tab === 'clip' && c
     $<HTMLButtonElement>('tabClip').disabled = !c
@@ -122,10 +135,10 @@ export class Inspector {
       }</section>`
     this.root
       .querySelectorAll<HTMLButtonElement>('[data-r]')
-      .forEach((btn) => (btn.onclick = () => this.host.edit(() => (p.ratio = Number(btn.dataset.r)))))
+      .forEach((btn) => (btn.onclick = () => this.host.edit(() => T.setRatio(p, Number(btn.dataset.r)))))
     $('applyRatio').onclick = () => {
       const r = +input('rw').value / +input('rh').value
-      if (r >= 0.125 && r <= 8 && +input('rw').value > 0) this.host.edit(() => (p.ratio = r))
+      if (r >= 0.125 && r <= 8 && +input('rw').value > 0) this.host.edit(() => T.setRatio(p, r))
       else notify(tr('ratioRange'))
     }
     this.adjust(
@@ -178,14 +191,7 @@ export class Inspector {
         (v) => (c[k] = v),
         100,
       )
-    $('reset').onclick = () =>
-      this.host.edit(() => {
-        c.x = 0.5
-        c.y = t.kind === 'text' ? 0.78 : 0.5
-        c.zoom = 1
-        delete c.stretchX
-        delete c.stretchY
-      })
+    $('reset').onclick = () => this.host.edit(() => T.resetTransform(c))
     if (t.kind === 'text') {
       this.adjust(
         'size',
@@ -236,10 +242,17 @@ export class Inspector {
           })
       }
     }
+    const match = input('fitCanvas')
+    match.checked = this.fitCanvas
+    match.onchange = () => (this.layerOnly = match.checked ? '' : c.id)
     for (let i = 0; i < 4; i++)
-      input('crop' + i).onchange = () =>
-        this.host.edit(() => (c.crop[i] = Number(input('crop' + i).value) / 100))
-    $('uncrop').onclick = () => this.host.edit(() => (c.crop = [0, 0, 0, 0]))
+      input('crop' + i).onchange = () => {
+        if (!a) return
+        const crop = c.crop.slice()
+        crop[i] = Number(input('crop' + i).value) / 100
+        this.applyCrop(c, a, crop)
+      }
+    $('uncrop').onclick = () => this.host.edit(() => T.resetCrop(p, c))
     $('cropEdit').onclick = () => this.host.action('crop')
     input('filter').onchange = () => this.host.edit(() => (c.filter = input('filter').value))
     this.adjust(

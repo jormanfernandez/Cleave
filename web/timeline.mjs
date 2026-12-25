@@ -32,14 +32,66 @@ export function aspect(p) {
   const a = source(p)
   return p.ratio || (a && a.width && a.height ? a.width / a.height : 16 / 9)
 }
+/** @param {number} x */
+const even = (x) => Math.max(2, 2 * Math.round(x / 2 + 1e-8))
 /** @param {Project} p @param {number} resolution @returns {[number,number]} */
 export function dimensions(p, resolution = 0) {
   const a = source(p),
     r = aspect(p)
-  const short = resolution || (a && Math.min(a.width, a.height)) || 1080
-  /** @param {number} x */
-  const even = (x) => 2 * Math.round(x / 2)
+  const short = resolution || p.canvasShortSide || (a && Math.min(a.width, a.height)) || 1080
   return r >= 1 ? [even(short * r), even(short)] : [even(short), even(short / r)]
+}
+/** @param {Project} p @param {number} ratio */
+export function setRatio(p, ratio) {
+  p.ratio = ratio
+  delete p.canvasShortSide
+}
+/** @param {Asset} a @param {number[]} crop */
+function cropSize(a, [left, top, right, bottom]) {
+  return [a.width * (1 - left - right), a.height * (1 - top - bottom)]
+}
+/** @param {Asset} a @param {number[]} crop */
+export function cropDimensions(a, crop) {
+  return cropSize(a, crop).map(even)
+}
+/** @param {Clip} c */
+export function resetTransform(c) {
+  c.x = 0.5
+  c.y = c.asset ? 0.5 : 0.78
+  c.zoom = 1
+  delete c.stretchX
+  delete c.stretchY
+}
+/** @param {Project} p @param {Clip} c @param {Asset} a @param {number[]} crop */
+export function cropToCanvas(p, c, a, crop) {
+  unlocked(p, [c])
+  validateCrop(crop)
+  const [w, h] = cropSize(a, crop)
+  const ratio = w / h
+  if (!(ratio >= 0.125 && ratio <= 8)) throw Error(tr('invalidRatio'))
+  c.crop = crop
+  resetTransform(c)
+  if (crop.every((v) => v === 0) && a === source(p)) {
+    setRatio(p, 0)
+    c.fit = 'contain'
+    return
+  }
+  // Keep the exact aspect for export presets, including odd and fractional selections.
+  p.ratio = ratio
+  p.canvasShortSide = Math.min(w, h)
+  c.fit = 'cover'
+}
+/** @param {Project} p @param {Clip} c */
+export function resetCrop(p, c) {
+  const a = p.assets.find((a) => a.id === c.asset)
+  if (a && p.canvasShortSide) {
+    const [w, h] = cropSize(a, c.crop)
+    if (Math.abs(w / h - p.ratio) < 1e-8 && Math.abs(Math.min(w, h) - p.canvasShortSide) < 1e-6) {
+      setRatio(p, 0)
+      c.fit = 'contain'
+    }
+  }
+  c.crop = [0, 0, 0, 0]
 }
 /** @param {Kind} kind @param {string} name @returns {Track} */
 const channel = (kind, name) => ({
@@ -118,6 +170,16 @@ export const linked = (p, c) => (c.group ? p.clips.filter((v) => v.group === c.g
 export function unlocked(p, list) {
   if (list.some((c) => track(p, c).locked)) throw Error(tr('unlockFirst'))
 }
+/** @param {number[]} crop */
+function validateCrop(crop) {
+  if (
+    crop.length !== 4 ||
+    crop.some((n) => !Number.isFinite(n) || n < 0) ||
+    crop[0] + crop[2] > 0.980000001 ||
+    crop[1] + crop[3] > 0.980000001
+  )
+    throw Error(tr('visibleArea'))
+}
 /** @param {Project} p */
 export function validate(p) {
   /** @type {Map<string,Clip[]>} */
@@ -147,13 +209,7 @@ export function validate(p) {
         throw Error(tr('tooLong'))
       if ([c.stretchX ?? 1, c.stretchY ?? 1].some((v) => !Number.isFinite(v) || v < 0.001 || v > 100))
         throw Error(tr('invalidSize'))
-      if (
-        c.crop.length !== 4 ||
-        c.crop.some((n) => !Number.isFinite(n) || n < 0) ||
-        c.crop[0] + c.crop[2] > 0.980000001 ||
-        c.crop[1] + c.crop[3] > 0.980000001
-      )
-        throw Error(tr('visibleArea'))
+      validateCrop(c.crop)
       cursor = end(c)
     }
   }

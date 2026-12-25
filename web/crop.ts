@@ -1,13 +1,14 @@
 import { tr } from './i18n.mjs'
 import type { Asset, Clip } from './types'
-import { clamp } from './timeline.mjs'
+import { clamp, cropDimensions } from './timeline.mjs'
 import { $, dialog, formats, input, modal } from './common'
 
 export function cropEditor(
   asset: Asset,
   clip: Clip,
   source: CanvasImageSource,
-  apply: (crop: number[], ratio: number) => void,
+  fitCanvas: boolean,
+  apply: (crop: number[], match: boolean) => void,
 ) {
   modal(
     tr('cropImage'),
@@ -15,11 +16,13 @@ export function cropEditor(
     <div class="cropZone"><canvas id="cropImage"></canvas><div id="cropRect">
     ${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((d) => `<i data-h="${d}" style="cursor:${d}-resize"></i>`).join('')}</div></div>
     <div class="line"><small>${tr('cropImageHint')}</small><b id="measure"></b></div>
-    <div class="actions"><label><input type="checkbox" id="match"> ${tr('matchRatio')}</label>
+    <div class="actions"><label><input type="checkbox" id="match"> ${tr('matchCanvas')}</label>
     <span class="grow"></span><button id="cancelCrop">${tr('cancel')}</button><button class="primary" id="applyCrop">${tr('apply')}</button></div>`,
   )
   const canvas = $<HTMLCanvasElement>('cropImage')
   const box = $('cropRect')
+  const match = input('match')
+  match.checked = fitCanvas
   const { width: w, height: h } = asset
   const scale = Math.min(1500 / w, 980 / h)
   canvas.width = Math.round(w * scale)
@@ -37,7 +40,7 @@ export function cropEditor(
       width: (r - l) * 100 + '%',
       height: (b - t) * 100 + '%',
     })
-    $('measure').textContent = Math.round(w * (r - l)) + ' × ' + Math.round(h * (b - t))
+    $('measure').textContent = cropDimensions(asset, [l, t, 1 - r, 1 - b]).join(' × ')
   }
   paint()
   dialog.querySelectorAll<HTMLButtonElement>('[data-ratio]').forEach(
@@ -49,7 +52,6 @@ export function cropEditor(
         t = (1 - Math.min(1, 1 / k)) / 2
         r = 1 - l
         b = 1 - t
-        input('match').checked = true
         paint()
       }),
   )
@@ -81,8 +83,7 @@ export function cropEditor(
   }
   $('cancelCrop').onclick = () => dialog.close()
   $('applyCrop').onclick = () => {
-    const ratio = input('match').checked ? (w * (r - l)) / (h * (b - t)) : 0
     dialog.close()
-    apply([l, t, 1 - r, 1 - b], ratio)
+    apply([l, t, 1 - r, 1 - b], match.checked)
   }
 }

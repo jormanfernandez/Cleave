@@ -13,7 +13,7 @@ Cleave guarda la preferencia en `%LOCALAPPDATA%\Cleave\language.txt` solo al cam
 1. Abrí **Cleave** en el escritorio o ejecutá `Cleave.exe`. Siempre empezás con **Sin título** en blanco. Si querés retomar un montaje, abrilo desde **Proyectos**.
 2. Soltá archivos del Explorador en cualquier parte del editor para cargarlos en **Medios** sin cambiar la línea de tiempo. Arrastralos a una pista donde quieras que empiecen. Si preferís **Importar archivos**, el primer medio entra directamente en la línea de tiempo si está vacía.
 3. Seleccioná un clip y arrastrá sus bordes para ajustar la duración. En **Clip → Tiempo** podés escribir segundos o `hh:mm:ss.mmm`. Cambiar el inicio de origen conserva la posición del clip en el montaje.
-4. Para un video vertical, en **Clip → Recorte → Editar encuadre** elegí **9:16**, desplazá el área y aplicá el cambio. La casilla inferior permite usar esa proporción para todo el montaje. También podés cambiar solo el lienzo en **Montaje**, elegir **Rellenar** en cada clip y centrarlo arrastrando sobre la vista previa.
+4. Para un video vertical, en **Clip → Recorte → Editar encuadre** elegí **9:16**, desplazá el área y aplicá el cambio. Con **Ajustar el lienzo al recorte** activado, todo el montaje adopta el tamaño de la selección. También podés cambiar solo la proporción en **Montaje**, elegir **Rellenar** en cada clip y centrarlo arrastrando sobre la vista previa.
 5. Agregá texto con **T**. Editá su contenido, fondo, tamaño y color y arrastralo en el monitor. Si superponés medios, la pista de arriba se ve por delante. Los huecos quedan negros y las pistas silenciadas u ocultas no se mezclan.
 6. Usá la ganancia en cada clip de audio, el control de la pista y el volumen general en **Montaje**. El MP4 final lleva una mezcla AAC estéreo de 48 kHz. Cada stream de audio importado tiene su propia pista. Un stream multicanal se mezcla en estéreo.
 7. En **Exportar** revisá las dimensiones y el tamaño estimado, y elegí un archivo nuevo. Si se cancela, se descartan los temporales.
@@ -23,7 +23,8 @@ Cleave guarda la preferencia en `%LOCALAPPDATA%\Cleave\language.txt` solo al cam
 - Hacé **clic derecho en un archivo de Medios** para insertarlo, ubicar su primer clip, mostrarlo en el Explorador o quitarlo. Si ya se usa, Cleave pide confirmación para quitar también sus clips de video y audio. Primero desbloqueá las pistas afectadas. **Ctrl + Z** recupera el medio y sus clips. El original queda en el disco.
 - Hacé **clic derecho** en la vista previa o sobre un clip para ver acciones rápidas. En la vista previa, Dividir corta en el cabezal. En la línea de tiempo, corta en el lugar del clic. En video e imágenes también podés seleccionar filtros de color y desenfoque.
 - Seleccioná la imagen o el video en la vista previa. En **Tamaño**, arrastrá un borde para cambiar un eje o una esquina para conservar la proporción. Mayús permite cambiar los dos ejes libremente desde una esquina. También podés escribir el ancho y el alto en píxeles en el panel **Clip**. Esas medidas corresponden al lienzo de origen y se escalan en la exportación.
-- Cambiá a **Recortar** para ajustar la parte visible con los mismos controles. El recorte directo mantiene la escala de la imagen. El botón **Editar encuadre** conserva los formatos predefinidos y permite cambiar la proporción de todo el proyecto.
+- En **Recortar**, arrastrá un borde o una esquina. Al soltar, el lienzo se ajusta a los píxeles seleccionados y el clip queda centrado al 100 %. Arrastrá el centro para desplazar la imagen dentro del recorte. **Esc** cancela el arrastre y **Ctrl + Z** deshace el recorte junto con el cambio de tamaño.
+- El lienzo es común a todo el montaje. Para recortar solo una capa, mantené **Alt** al empezar a arrastrar o desmarcá **Ajustar el lienzo al recorte** en **Clip → Recorte**. La casilla también controla los márgenes en porcentaje. Para ajustar el lienzo a un recorte hecho en una versión anterior, abrí **Editar encuadre**, dejá la casilla marcada y pulsá **Aplicar**.
 - Hacé doble clic sobre un título en el monitor o su clip en la línea de tiempo. Enter aplica el texto, Mayús + Enter agrega una línea y Esc cancela. Arrastrá las esquinas del título para cambiar la escala. El panel derecho sigue disponible.
 - **Ctrl + V** agrega imágenes, videos y audios del portapapeles a Medios y los inserta en el cabezal. Varios archivos se insertan en secuencia. Dentro de los campos de texto se conserva el pegado habitual.
 - Desde el Explorador podés soltar varios archivos juntos. Cleave omite los incompatibles. En la ventana nativa se usan las rutas originales. Si la aplicación tuvo que abrirse en Edge por falta de WebView2, se importan copias locales como al pegar.
@@ -58,7 +59,9 @@ El límite de 1 GiB se aplica a vistas previas. Para exportar, reservá espacio 
 
 ## Exportación
 
-El primer video define los fps, el códec de referencia y la resolución inicial. La resolución de origen conserva el lado corto y la proporción del lienzo. Las alternativas son 720p, 1080p, 1440p (QHD, rotulado 2K) y 2160p (UHD). Por ejemplo, un proyecto 9:16 a 1080p produce 1080 × 1920.
+El primer video define los fps, el códec de referencia y la resolución inicial. Después de recortar, **Exportar → Resolución → Lienzo** conserva el tamaño del recorte. Si de un video de 1408 × 1190 elegís un área de 982 × 808, el MP4 sale a 982 × 808. Para ampliarlo, elegí **1080p** y obtendrás 1312 × 1080 sin cambiar el proyecto ni agregar franjas negras.
+
+Los formatos 720p, 1080p, 1440p (QHD, rotulado 2K) y 2160p (UHD) indican el lado corto del video. Se conserva la proporción y se redondea a dimensiones pares para el MP4. Por ejemplo, un proyecto 9:16 a 1080p produce 1080 × 1920.
 
 El perfil equilibrado usa el bitrate del primer video y ajusta el objetivo según el códec y la cantidad de píxeles. El tamaño real varía con la duración y la complejidad. Una recodificación con pérdida no garantiza identidad con el original.
 

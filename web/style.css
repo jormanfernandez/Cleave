@@ -969,6 +969,12 @@ kbd {
     grid-template-rows: 45px minmax(0, 1fr) 8px clamp(195px, var(--height, 35vh), calc(100vh - 255px));
   }
 }
+.crop-canvas {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--secondary);
+}
 #cropEdit {
   width: 100%;
 }

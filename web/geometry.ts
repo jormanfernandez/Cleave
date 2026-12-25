@@ -86,16 +86,32 @@ export function resizeClip(
 
 // Crop in source coordinates. Recompute the fit multipliers so every remaining
 // pixel stays put, including when the limiting axis of contain/cover changes.
-export function cropClip(c: Clip, view: Size, source: Size, handle: string, dx: number, dy: number): Clip {
+export function cropClip(
+  c: Clip,
+  view: Size,
+  source: Size,
+  handle: string,
+  dx: number,
+  dy: number,
+  fitCanvas: boolean,
+): Clip {
   const rect = pictureRect(c, source, view)
   const [l, t, r, b] = c.crop
   const fullW = rect.width / (1 - l - r),
     fullH = rect.height / (1 - t - b)
+  const snap = (v: number, length: number) => fitCanvas ? (2 * Math.round((v * length) / 2)) / length : v
+  const sx = snap(dx / fullW, source.width)
+  const sy = snap(dy / fullH, source.height)
+  if (handle === 'move') {
+    const shiftX = clamp(sx, -r, l)
+    const shiftY = clamp(sy, -b, t)
+    return { ...c, crop: [l - shiftX, t - shiftY, r + shiftX, b + shiftY] }
+  }
   const { x, y } = direction(handle)
-  const left = x < 0 ? clamp(l + dx / fullW, 0, 0.979999 - r) : l
-  const top = y < 0 ? clamp(t + dy / fullH, 0, 0.979999 - b) : t
-  const right = x > 0 ? clamp(r - dx / fullW, 0, 0.979999 - l) : r
-  const bottom = y > 0 ? clamp(b - dy / fullH, 0, 0.979999 - t) : b
+  const left = x < 0 ? clamp(l + sx, 0, 0.979999 - r) : l
+  const top = y < 0 ? clamp(t + sy, 0, 0.979999 - b) : t
+  const right = x > 0 ? clamp(r - sx, 0, 0.979999 - l) : r
+  const bottom = y > 0 ? clamp(b - sy, 0, 0.979999 - t) : b
   const next = anchor(
     { ...c, crop: [left, top, right, bottom] },
     view,

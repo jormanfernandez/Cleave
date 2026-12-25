@@ -124,10 +124,11 @@ function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) 
 export function showExport(project: Project) {
   if (busy) return
   const resolution = T.dimensions(project).join(' × ')
+  const native = project.canvasShortSide ? tr('canvas') : tr('source')
   modal(
     tr('exportVideo'),
     `<div class="pair">
-    <label class="stack">${tr('resolution')}<select id="resolution"><option value="0">${tr('source')} · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
+    <label class="stack">${tr('resolution')}<select id="resolution"><option value="0">${native} · ${resolution}</option><option value="720">720p · HD</option><option value="1080">1080p · Full HD</option><option value="1440">2K · 1440p QHD</option><option value="2160">4K · 2160p UHD</option></select></label>
     <label class="stack">${tr('codec')}<select id="codec"><option value="auto">${tr('matchSource')}</option><option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option></select></label>
     <label class="stack">${tr('profile')}<select id="mode"><option value="balanced">${tr('balanced')}</option><option value="quality">${tr('quality')}</option><option value="small">${tr('small')}</option></select></label>
     <label class="stack">${tr('encoder')}<select id="encoder"><option value="auto">${tr('auto')}</option><option value="cpu">CPU · Software</option></select></label></div>

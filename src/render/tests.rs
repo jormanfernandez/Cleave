@@ -108,6 +108,35 @@ fn independent_axes_change_render_size_and_disable_passthrough() {
 }
 
 #[test]
+fn crop_uses_native_pixels_until_an_export_resolution_is_chosen() {
+    let mut req = sample();
+    let project = &mut req.project;
+    (project.assets[0].width, project.assets[0].height) = (1408, 1190);
+    project.ratio = 982. / 808.;
+    project.canvas_short_side = Some(808.);
+    project.clips[0].fit = "cover".into();
+    for (left, top) in [(0, 0), (426, 382), (212, 190)] {
+        project.clips[0].crop = vec![
+            left as f64 / 1408.,
+            top as f64 / 1190.,
+            (426 - left) as f64 / 1408.,
+            (382 - top) as f64 / 1190.,
+        ];
+        for (resolution, w, h) in [(0, 982, 808), (1080, 1312, 1080)] {
+            req.preset.resolution = resolution;
+            let plan = Plan::new(project, &req.preset).unwrap();
+            assert_eq!((plan.width, plan.height), (w, h));
+            let layer = visual::layer(&plan, &project.clips[0], &project.assets[0]).unwrap();
+            assert_eq!((layer.x, layer.y, layer.width, layer.height), (0, 0, w, h));
+            assert!(layer
+                .filters
+                .starts_with(&format!("crop=982:808:{left}:{top}:exact=1")));
+            assert_eq!(layer.filters.contains("scale="), resolution != 0);
+        }
+    }
+}
+
+#[test]
 fn portrait_zoom_crops_before_scaling() {
     let mut req = sample();
     req.project.ratio = 9. / 16.;
@@ -219,6 +248,12 @@ fn rejects_invalid_sizes_gains_and_encoder_arguments() {
     req.preset.encoder = "auto".into();
     req.project.ratio = 1e10;
     assert!(Plan::new(&req.project, &req.preset).is_err());
+    req.project.ratio = 1.;
+    for side in [0., -1., f64::NAN, 65536.] {
+        req.project.canvas_short_side = Some(side);
+        assert!(Plan::new(&req.project, &req.preset).is_err());
+    }
+    req.project.canvas_short_side = None;
     req.project.ratio = 0.;
     req.project.clips[0].gain = -1.;
     assert!(Plan::new(&req.project, &req.preset).is_err());

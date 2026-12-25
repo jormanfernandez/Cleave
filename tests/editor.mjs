@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { resolve, join, dirname, basename } from 'node:path'
 import assert from 'node:assert/strict'
-import { testDirect } from './direct.mjs'
+import { testCanvasCrop, testDirect } from './direct.mjs'
 import { testLibrary } from './library.mjs'
 import { testDrag } from './drag.mjs'
 import { testLanguage, switchLanguage } from './language.mjs'
@@ -150,6 +150,7 @@ try {
   await click('[data-r="0.5625"]')
   await click('#tabClip')
   await click('#cover')
+  await page.uncheck('#fitCanvas')
   await change('#crop0', '3')
   await page.selectOption('#filter', 'vivid')
   await click('#home')
@@ -258,6 +259,7 @@ try {
   assert.equal(after.media, before.media)
   await click('#storageDone')
   await testLibrary({ page, dir, click, shot, output })
+  await testCanvasCrop({ page, dir, click, change, shot, run, output })
   assert.equal(statSync(source).mtimeMs, original.mtimeMs)
   assert.deepEqual(errors, [])
   passed = true

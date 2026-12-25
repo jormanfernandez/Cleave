@@ -76,7 +76,15 @@ const preview = new Preview(canvas, {
     return 'proxy/' + a.id
   },
 })
-const handles = new Handles({ project: current, clip, time: () => time, select, edit, preview })
+const handles = new Handles({
+  project: current,
+  clip,
+  time: () => time,
+  select,
+  edit,
+  preview,
+  fitCanvas: () => inspector.fitCanvas,
+})
 const inspector = new Inspector({
   project: current,
   clip,
@@ -458,31 +466,16 @@ function action(key: string) {
     const asset = p.assets.find((a) => a.id === c.asset)
     const frame = preview.sourceFrame(c.id)
     if (!frame || !asset) return notify(tr('waitImage'))
-    return cropEditor(asset, c, frame, (crop, ratio) =>
-      edit(() => {
-        if (ratio && (ratio < 0.125 || ratio > 8)) throw Error(tr('invalidRatio'))
-        c.crop = crop
-        if (ratio) {
-          p.ratio = ratio
-          c.x = c.y = 0.5
-          c.zoom = 1
-          delete c.stretchX
-          delete c.stretchY
-          c.fit = 'contain'
-        }
-      }),
+    return cropEditor(asset, c, frame, inspector.fitCanvas, (crop, match) =>
+      inspector.applyCrop(c, asset, crop, match),
     )
   }
   edit(() => {
     if (key === 'reset-visual') {
       T.unlocked(p, [c])
-      c.x = 0.5
-      c.y = c.asset ? 0.5 : 0.78
-      c.zoom = 1
+      T.resetTransform(c)
+      T.resetCrop(p, c)
       c.fit = 'contain'
-      c.crop = [0, 0, 0, 0]
-      delete c.stretchX
-      delete c.stretchY
     }
     if (key === 'split' || key === 'single') selected = T.split(p, c, pos, key === 'single').id
     if (key === 'join') T.join(p, c, true)

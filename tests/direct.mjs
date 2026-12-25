@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, renameSync } from 'node:fs'
 import { join, basename } from 'node:path'
 
 async function drag(page, selector, dx, dy) {
@@ -85,7 +85,9 @@ export async function testDirect({ page, dir, click, change, shot, music, still,
   assert(expanded.width > shortBox.width + 20)
   assert(Math.abs(expanded.width / expanded.height - shortBox.width / shortBox.height) < 0.02)
   await click('#cropMode')
+  await page.keyboard.down('Alt')
   await drag(page, '#selection [data-dir=w]', 25, 0)
+  await page.keyboard.up('Alt')
   const cropped = await box()
   assert(Math.abs(cropped.x - expanded.x - 25) < 1)
   assert(Math.abs(cropped.width + cropped.x - expanded.width - expanded.x) < 1)
@@ -184,4 +186,89 @@ export async function testDirect({ page, dir, click, change, shot, music, still,
   assert.equal(await page.inputValue('#visualWidth'), '520')
   assert.equal(await page.inputValue('#visualHeight'), '370')
   console.log('Direct editing OK')
+}
+
+export async function testCanvasCrop({ page, dir, click, change, shot, run, output }) {
+  const source = join(dir, 'marco.mp4')
+  // Anything outside the requested upper-left region is black.
+  run('ffmpeg', ['-f', 'lavfi', '-i', 'color=black:s=1408x1190:r=60:d=0.5',
+    '-vf', 'drawbox=x=0:y=0:w=982:h=808:c=yellow:t=fill', '-c:v', 'libx264', source])
+  await page.setViewportSize({ width: 2200, height: 1850 })
+  await paste(page, [source], true)
+  await page.locator('.tr-video .tr-clip').first().waitFor()
+  const spec = () => page.textContent('#spec')
+  const original = await spec()
+  assert.match(original, /1408 × 1190/)
+  await click('#cropMode')
+  const screen = await page.locator('#screen').boundingBox()
+  await drag(page, '#selection [data-dir=se]', -426 * screen.width / 1408, -382 * screen.height / 1190)
+  const cropped = await spec()
+  assert.match(cropped, /982 × 808/)
+  for (const key of ['x', 'y']) assert.equal(await page.inputValue('#' + key), '50')
+  assert.equal(await page.inputValue('#zoom'), '100')
+  assert.equal(await page.inputValue('#visualWidth'), '982')
+  assert.equal(await page.inputValue('#visualHeight'), '808')
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#screen')
+    const ctx = canvas.getContext('2d')
+    return [0, canvas.width - 1].every(x => [0, canvas.height - 1].every(y =>
+      ctx.getImageData(x, y, 1, 1).data[0] > 180))
+  })
+  await page.setViewportSize({ width: 1520, height: 940 })
+  await shot('crop-canvas')
+  await drag(page, '#screen', -28, -19)
+  assert(Number(await page.inputValue('#crop0')) > 0)
+  assert(Number(await page.inputValue('#crop1')) > 0)
+  assert.equal(await spec(), cropped)
+  await click('#undo')
+  assert.equal(await page.inputValue('#crop0'), '0')
+  await click('#undo')
+  assert.equal(await spec(), original)
+  await click('#redo')
+  assert.equal(await spec(), cropped)
+  await change('#crop0', '12.5')
+  assert.match(await spec(), /806 × 808/)
+  await click('#uncrop')
+  assert.equal(await spec(), original)
+  await click('#undo')
+  await click('#undo')
+  assert.equal(await spec(), cropped)
+  await click('#cropEdit')
+  assert(await page.isChecked('#match'))
+  assert.equal(await page.innerText('#measure'), '982 × 808')
+  await click('#applyCrop')
+  assert.equal(await spec(), cropped)
+  await click('#saveProject')
+  await page.fill('#saveName', 'Lienzo recortado')
+  await click('#saveAs .primary')
+  await page.waitForFunction(() => document.getElementById('saved').textContent === 'Guardado')
+  await page.reload()
+  await click('#projects')
+  await page.locator('.recents [data-id]').filter({ hasText: 'Lienzo recortado' }).click()
+  await page.locator('.tr-video .tr-clip').first().waitFor()
+  assert.equal(await spec(), cropped)
+  renameSync(output, join(dir, 'portrait.mp4'))
+  for (const [resolution, w, h] of [[0, 982, 808], [1080, 1312, 1080]]) {
+    await click('#export')
+    assert.equal(await page.inputValue('#resolution'), '0')
+    if (resolution) await page.selectOption('#resolution', String(resolution))
+    await page.waitForFunction(size => document.querySelector('#estimate').textContent.includes(size), w + ' × ' + h)
+    await click('#saveVideo')
+    await page.locator('#done').waitFor({ timeout: 90000 })
+    await click('#done')
+    checkCropOutput(run, output, w, h)
+    renameSync(output, join(dir, 'crop-' + h + '.mp4'))
+    assert.equal(await spec(), cropped)
+  }
+  console.log('Canvas crop 1408 × 1190 → 982 × 808, undo, reset, reopen, scale and MP4 edges OK')
+}
+
+function checkCropOutput(run, output, width, height) {
+  const [stream] = JSON.parse(run('ffprobe', ['-show_streams', '-of', 'json', output])).streams
+  assert.deepEqual([stream.width, stream.height, stream.nb_frames], [width, height, '30'])
+  const stats = run('ffmpeg', ['-i', output, '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-',
+    '-an', '-f', 'null', '-'])
+  const minima = [...stats.matchAll(/YMIN=(\d+)/g)].map(([, n]) => Number(n))
+  assert.equal(minima.length, 30)
+  assert(Math.min(...minima) > 165, 'No black pixels in any frame')
 }

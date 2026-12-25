@@ -25,7 +25,7 @@ impl Plan {
         let driver = Driver::selection(&preset.encoder)?;
         let video = project.assets.iter().find(|a| a.kind == "video");
         let source = video.or_else(|| project.assets.iter().find(|a| a.kind == "image"));
-        let (width, height) = dimensions(source, project.ratio, preset.resolution)?;
+        let (width, height) = dimensions(project, source, preset.resolution)?;
         let fps = video.map(|v| v.fps).filter(|&f| f > 0.).unwrap_or(30.);
         ensure!(
             (1.0..=240.0).contains(&fps),
@@ -122,15 +122,13 @@ impl Plan {
     }
 }
 
-fn dimensions(asset: Option<&Asset>, ratio: f64, resolution: u32) -> Result<(u32, u32)> {
+fn dimensions(project: &Project, asset: Option<&Asset>, resolution: u32) -> Result<(u32, u32)> {
+    let ratio = project.ratio;
     ensure!(
         matches!(resolution, 0 | 720 | 1080 | 1440 | 2160),
         "Resolución desconocida"
     );
-    ensure!(
-        ratio.is_finite() && ratio >= 0.,
-        "Relación de aspecto inválida"
-    );
+    ensure!(project.valid_canvas(), "Relación de aspecto inválida");
     let (w, h) = asset
         .filter(|a| a.width > 0 && a.height > 0)
         .map(|a| (a.width, a.height))
@@ -141,11 +139,12 @@ fn dimensions(asset: Option<&Asset>, ratio: f64, resolution: u32) -> Result<(u32
         ratio
     };
     let short = if resolution == 0 {
-        w.min(h)
+        project.canvas_short_side.unwrap_or(w.min(h) as f64)
     } else {
-        resolution
-    } as f64;
-    let even = |x: f64| ((x / 2.).round() * 2.) as u32;
+        resolution as f64
+    };
+    // Match timeline.mjs even at odd-pixel boundaries after normalizing margins.
+    let even = |x: f64| ((x / 2. + 1e-8).round().max(1.) * 2.) as u32;
     let (width, height) = if ratio >= 1. {
         (even(short * ratio), even(short))
     } else {
