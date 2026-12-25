@@ -52,7 +52,9 @@ pub(super) fn vendors(ids: impl IntoIterator<Item = u32>) -> Vec<Driver> {
     order
 }
 
-pub(super) fn encode(ffmpeg: &Path, driver: Driver, codec: &str) -> bool {
+pub(super) fn encode(ffmpeg: &Path, driver: Driver, codec: &str, target: bool) -> bool {
+    // Exercise the lookahead queue and its flush separately from ordinary exports.
+    let frames = if target { 36 } else { 2 };
     let mut cmd = media::command(ffmpeg);
     cmd.args([
         "-nostdin",
@@ -65,22 +67,29 @@ pub(super) fn encode(ffmpeg: &Path, driver: Driver, codec: &str) -> bool {
         "-f",
         "lavfi",
         "-i",
-        "color=c=black:s=640x360:r=30",
+        if target {
+            "testsrc2=s=640x360:r=30:d=1.2"
+        } else {
+            "color=c=black:s=640x360:r=30"
+        },
         "-frames:v",
-        "2",
+        &frames.to_string(),
         "-an",
     ]);
-    driver.encode(&mut cmd, codec, false, false);
+    driver.encode(&mut cmd, codec, target, false);
+    if target {
+        driver.optimize(&mut cmd, codec, (640, 360));
+    }
     cmd.args([
         "-b:v", "1500000", "-maxrate", "2250000", "-bufsize", "3000000", "-f", "framecrc", "pipe:1",
     ]);
-    cmd.bounded(4096, 5).is_ok_and(|output| {
+    cmd.bounded(8192, 5).is_ok_and(|output| {
         output.status.success()
             && output
                 .stdout
                 .split(|&b| b == b'\n')
                 .filter(|line| line.starts_with(b"0,"))
                 .count()
-                == 2
+                == frames
     })
 }

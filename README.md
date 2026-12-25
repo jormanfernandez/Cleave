@@ -21,7 +21,7 @@ Abre `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin t�
 1. Suelta archivos del Explorador en cualquier parte de la ventana. Cleave agrega los videos, imágenes y audios compatibles a **Medios** sin cambiar la línea de tiempo.
 2. Arrastra un medio a una pista. La guía marca el instante de entrada y el recuadro muestra la duración. Suéltalo sobre la **regla de tiempo** para crear una pista nueva en ese punto.
 3. Arrastra los bordes de un clip para ajustar su duración o haz clic derecho para dividirlo o aplicar filtros.
-4. En **Exportar**, elige la resolución y el perfil. Revisa el resumen y pulsa **Guardar MP4…**. Los perfiles **Equilibrado**, **Mayor calidad** y **Menor tamaño** pueden usar la GPU.
+4. En **Exportar**, elige la resolución y el perfil. Revisa el resumen y pulsa **Guardar MP4…**. Los perfiles **Equilibrado**, **Mayor calidad**, **Menor tamaño** y **Tamaño objetivo** pueden usar la GPU.
 
 Con clic derecho en **Medios** puedes localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
 
@@ -33,16 +33,20 @@ Con clic derecho en **Medios** puedes localizar el primer clip que usa un archiv
 
 En **Recortar**, el lienzo se ajusta a la selección al soltar el borde. Si recortas un video de 1408 × 1190 a **982 × 808**, puedes exportarlo a ese tamaño sin franjas negras. Para duplicarlo, escribe **1964** en el ancho de exportación y Cleave calculará **1616** de alto.
 
-Estas dos capturas muestran cómo exportar el mismo video de **1280 × 720** con objetivos distintos. Haz clic en cada imagen para ampliarla.
+Estas capturas muestran dos opciones de exportación para videos de **1280 × 720**. Haz clic en cada imagen para ampliarla.
 
 | [Escalado · 720p a 1080p](docs/GUIA.md#ampliar-un-recorte) | [Video Optimizer · objetivo de 25 MB](docs/GUIA.md#reducir-el-tamaño-sin-cambiar-la-resolución) |
 | --- | --- |
-| [![Ancho de 1920 px y alto automático de 1080 px con Lanczos y H.264 sin pérdida](docs/images/escalado.png)](docs/images/escalado.png) | [![Compresión en dos pasadas de un video de 40,4 MB a un objetivo de 25 MB conservando 1280 × 720](docs/images/video-optimizer.png)](docs/images/video-optimizer.png) |
-| En **Exportar → Ancho y alto (px)**, escribe **1920**. El alto se ajusta a **1080**. También puedes empezar por el alto. Elige **Lanczos** para conservar detalle, **Spline** para suavizar o **Vecino más cercano** para pixel art. | En **Exportar**, conserva **Origen** o **Lienzo** y elige **Perfil → Tamaño objetivo · 2 pasadas**. Escribe **25** en MB. La primera pasada analiza las escenas y la segunda codifica desde el original. |
+| [![Ancho de 1920 px y alto automático de 1080 px con Lanczos y H.264 sin pérdida](docs/images/escalado.png)](docs/images/escalado.png) | [![Video Optimizer con AMD AMF, objetivo de 25 MB y resolución de 1280 × 720](docs/images/video-optimizer.png)](docs/images/video-optimizer.png) |
+| En **Exportar → Ancho y alto (px)**, escribe **1920**. El alto se ajusta a **1080**. También puedes empezar por el alto. Elige **Lanczos** para conservar detalle, **Spline** para suavizar o **Vecino más cercano** para pixel art. | En **Exportar**, conserva **Origen** o **Lienzo** y elige **Perfil → Tamaño objetivo · CPU o GPU**. Escribe **25** en MB. Deja **Codificación** en **Automática** para usar la primera GPU compatible o elige **CPU · 2 pasadas**. |
 | El perfil **Video sin pérdida · H.264** conserva los fotogramas ya escalados. Puede generar archivos grandes. Para compartir el video, prueba **Mayor calidad**. | El objetivo incluye el audio y es aproximado. Si notas pérdida de detalle, prueba **30 MB** desde el mismo original. Deja margen si tienes un límite de subida estricto. |
-| [Ejemplo para agentes · escalado.jsonl](docs/examples/escalado.jsonl) | [Ejemplo para agentes · video-optimizer.jsonl](docs/examples/video-optimizer.jsonl) |
+| [Ejemplo para agentes · escalado.jsonl](docs/examples/escalado.jsonl) | Ejemplos para agentes · [Automática](docs/examples/video-optimizer-auto.jsonl) · [CPU](docs/examples/video-optimizer.jsonl) · [AMD AMF](docs/examples/video-optimizer-amd.jsonl) |
 
-En la prueba con un video sintético de **24 segundos y 40,36 MB**, el objetivo de 25 MB produjo un MP4 de **24,71 MB** a 1280 × 720. La ampliación sin pérdida a 1920 × 1080 ocupó **382,71 MB**. Ambos perfiles usaron la CPU y mantuvieron los 30 fps y el audio estéreo en AAC. El peso final depende del contenido.
+En la captura de Video Optimizer, **Automática** eligió **AMD AMF** para HEVC. El video sintético pasó de **40,11 MB a 20,35 MB** a 1280 × 720. El porcentaje de la captura es el ahorro previsto para 25 MB. El peso final depende del contenido.
+
+En otra prueba con CPU y un video sintético de **24 segundos y 40,36 MB**, el objetivo de 25 MB produjo un MP4 de **24,71 MB** a 1280 × 720. La ampliación sin pérdida a 1920 × 1080 ocupó **382,71 MB**. Ambos perfiles mantuvieron los 30 fps y el audio estéreo en AAC.
+
+**Automática** comprueba qué motores admiten el códec y el perfil elegidos. Si hay varias GPU, sigue el orden de alto rendimiento de Windows. Si ninguna funciona, Video Optimizer usa dos pasadas por CPU. Probamos [AMD AMF](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/AMF-Encoder-Settings-and-Tuning-in-FFmpeg) con una Radeon RX 9070 XT en H.264, HEVC y AV1. NVIDIA NVENC e Intel Quick Sync siguen siendo experimentales.
 
 ## Proyectos
 
@@ -74,8 +78,14 @@ $destino = 'D:\Clips\Salidas'
 # Escalado a 1920 px de ancho con alto automático
 .\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\escalado.jsonl
 
-# Video Optimizer a la resolución original con un objetivo de 25 MB
+# Video Optimizer con selección automática y un objetivo de 25 MB
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer-auto.jsonl
+
+# Forzar dos pasadas por CPU con H.264
 .\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer.jsonl
+
+# Video Optimizer con HEVC en una Radeon compatible
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer-amd.jsonl
 ```
 
 Para adaptar un ejemplo, cambia el mismo `preset` en `estimate` y `export`. Usa `width` o `height` para fijar un lado, o `mode: "target"` y `targetMB` para indicar el peso. En la última respuesta, `result.ok` indica si pasó la verificación y `result.bytes` da el tamaño real.

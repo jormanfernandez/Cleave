@@ -6,7 +6,7 @@ use serde::Serialize;
 pub(super) const AUDIO_RATE: u64 = 192_000;
 pub(super) const SAMPLE_RATE: f64 = 48_000.0;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Plan {
     pub width: u32,
     pub height: u32,
@@ -153,7 +153,7 @@ fn checked_duration(project: &Project) -> Result<f64> {
 
 fn encoder(preset: &Preset) -> Result<Option<Driver>> {
     let driver = Driver::selection(&preset.encoder)?;
-    if matches!(preset.mode.as_str(), "target" | "lossless") {
+    if preset.mode == "lossless" {
         ensure!(
             matches!(driver, None | Some(Driver::Cpu)),
             "Este perfil requiere CPU"

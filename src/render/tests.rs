@@ -172,10 +172,23 @@ fn target_size_budgets_audio_and_muxing_and_disallows_video_copy() {
     req.preset.mode = "target".into();
     let p = plan(&req).unwrap();
     assert_eq!(p.bytes, 25_000_000);
-    assert_eq!(p.driver, Some(Driver::Cpu));
+    assert_eq!(p.driver, None);
     assert!(!p.can_copy(&req));
     let budget = (p.bitrate + plan::AUDIO_RATE) * 15 / 8;
     assert!((24_600_000..24_625_000).contains(&budget));
+    for (encoder, driver) in [
+        ("cpu", Driver::Cpu),
+        ("amd", Driver::Amd),
+        ("nvidia", Driver::Nvidia),
+        ("intel", Driver::Intel),
+    ] {
+        req.preset.encoder = encoder.into();
+        let manual = plan(&req).unwrap();
+        assert_eq!(manual.driver, Some(driver));
+        assert_eq!(manual.bitrate, p.bitrate);
+        assert!(!manual.can_copy(&req));
+    }
+    req.preset.encoder = "auto".into();
     for size in [
         None,
         Some(0.),
@@ -437,6 +450,7 @@ fn lossless_preserves_scaled_frames_and_two_pass_uses_the_original() -> Result<(
     req.preset.width = None;
     req.preset.scaler = None;
     req.preset.mode = "target".into();
+    req.preset.encoder = "cpu".into();
     req.preset.target_mb = Some(0.08);
     for codec in ["h264", "hevc", "av1"] {
         req.preset.codec = codec.into();

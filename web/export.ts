@@ -83,27 +83,26 @@ function progress() {
   }
   void poll()
 }
-function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) {
+function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate, target: boolean) {
   const select = $<HTMLSelectElement>('encoder')
   if (select.disabled) {
     $('encoderHint').hidden = true
     return true
   }
   const selected = select.value
-  const best = hardware.find((e) => e.id === preferred)
+  const best = hardware.find((e) => e.id === preferred && e.available)
   const options = hardware.map((e) => {
     const suffix = !e.available ? tr('unavailable') : e.experimental ? ' · experimental' : ''
     const option = new Option(e.label + suffix, e.id)
     option.disabled = !e.available
     return option
   })
-  select.replaceChildren(
-    new Option(tr('auto') + ' · ' + (best?.label ?? 'CPU'), 'auto'),
-    ...options,
-    new Option('CPU · Software', 'cpu'),
-  )
+  const auto = $('autoEncoder')
+  auto.textContent = tr('auto') + ' · ' + (best?.label ?? (target ? tr('cpuPasses') : 'CPU'))
+  select.replaceChildren(auto, ...options, $('cpuEncoder'))
   select.value = selected
   const engine = selected === 'auto' ? best : hardware.find((e) => e.id === selected)
+  if (target) $('estimateHint').textContent = tr(engine ? 'gpuTargetHint' : 'twoPassHint')
   const hint = $('encoderHint')
   const unavailable = engine && !engine.available
   if (unavailable) {
@@ -111,7 +110,7 @@ function updateEncoders({ encoders: { preferred, hardware }, codec }: Estimate) 
   } else if (engine?.experimental) {
     hint.textContent = tr('experimental', engine.label)
   } else if (selected === 'auto' && !best) {
-    hint.textContent = tr('cpuFallback')
+    hint.textContent = tr(target ? 'targetFallback' : 'cpuFallback')
   } else {
     hint.textContent = ''
   }
@@ -159,7 +158,7 @@ export function showExport(project: Project) {
       const options = preset()
       const est = await api<Estimate>('estimate', { project, preset: options, titles: {} })
       if (id !== request || !$('estimate')) return
-      const valid = updateEncoders(est)
+      const valid = updateEncoders(est, options.mode === 'target')
       showEstimate(est, options, T.length(project))
       if (valid) ready = { options, size: [est.width, est.height] }
       button('saveVideo').disabled = !valid

@@ -28,3 +28,12 @@ pub(super) fn encode(cmd: &mut Command, codec: &str, quality: bool) {
 pub(super) fn scale(w: u32, h: u32) -> String {
     format!("scale_qsv=w={w}:h={h}:format=nv12,setsar=1")
 }
+
+pub(super) fn optimize(cmd: &mut Command, codec: &str) {
+    let flag = if codec == "h264" {
+        "-look_ahead"
+    } else {
+        "-extbrc"
+    };
+    cmd.args([flag, "1", "-look_ahead_depth", "16"]);
+}

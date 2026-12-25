@@ -38,7 +38,22 @@ fn smoke_detected_encoders() -> Result<()> {
     let mut tested = Vec::new();
     for codec in CODECS {
         req.preset.codec = codec.into();
-        for &driver in encoders.available(codec) {
+        if let Some(&driver) = encoders.available(codec, true).first() {
+            let mut target = req.clone();
+            target.preset.encoder = "auto".into();
+            target.preset.mode = "target".into();
+            target.preset.target_mb = Some(0.35);
+            let estimate = estimate(&encoders, &target.project, &target.preset)?;
+            assert_eq!(
+                estimate["encoders"]["preferred"],
+                serde_json::to_value(driver)?
+            );
+            let out = dir.path().join(format!("auto-{codec}.mp4"));
+            let info =
+                crate::render::render(&encoders, &target, &out, &AtomicBool::new(false), |_| {})?;
+            assert!(info.contains(driver.label()), "{info}");
+        }
+        for &driver in encoders.available(codec, false) {
             req.preset.encoder = serde_json::to_value(driver)?.as_str().unwrap().to_owned();
             let out = dir
                 .path()
@@ -52,6 +67,32 @@ fn smoke_detected_encoders() -> Result<()> {
             assert_eq!(result.codec, codec);
             assert!((result.duration - 1.).abs() < 0.04);
             tested.push(req.preset.encoder.clone());
+            if encoders.available(codec, true).contains(&driver) {
+                for resolution in [0, 720] {
+                    let mut target = req.clone();
+                    target.preset.mode = "target".into();
+                    target.preset.target_mb = Some(0.35);
+                    target.preset.resolution = resolution;
+                    let out = dir.path().join(format!(
+                        "target-{}-{codec}-{resolution}.mp4",
+                        req.preset.encoder
+                    ));
+                    let info = crate::render::render(
+                        &encoders,
+                        &target,
+                        &out,
+                        &AtomicBool::new(false),
+                        |_| {},
+                    )?;
+                    assert!(info.contains(driver.label()));
+                    let exported = crate::media::probe(bin, &out)?;
+                    assert_eq!(exported.codec, codec);
+                    assert_eq!(exported.height, if resolution == 0 { 1080 } else { 720 });
+                    assert!((exported.duration - 1.).abs() < 0.04);
+                }
+            } else if expected.as_deref() == Some(req.preset.encoder.as_str()) {
+                bail!("El perfil de optimización falló para {driver:?} y {codec}");
+            }
         }
     }
     if let Some(expected) = expected {
@@ -85,25 +126,34 @@ fn capability_is_cached_per_codec_and_never_guessed_from_gpu_name() {
     let catalog = mock(&[Nvidia, Intel]);
     let mut calls = 0;
     assert_eq!(
-        catalog.available_with("av1", |d| {
+        catalog.available_with("av1", false, |d| {
             calls += 1;
             d == Intel
         }),
         [Intel]
     );
     assert_eq!(
-        catalog.available_with("av1", |_| panic!("reprobed")),
+        catalog.available_with("av1", false, |_| panic!("reprobed")),
         [Intel]
     );
     assert_eq!(calls, 2);
-    assert_eq!(catalog.available_with("h264", |_| true), [Nvidia, Intel]);
-    assert_eq!(catalog.candidates("av1", None).unwrap(), [Intel, Cpu]);
-    assert!(catalog.candidates("av1", Some(Nvidia)).is_err());
     assert_eq!(
-        catalog.candidates("h264", None).unwrap(),
+        catalog.available_with("h264", false, |_| true),
+        [Nvidia, Intel]
+    );
+    assert_eq!(
+        catalog.candidates("av1", None, false).unwrap(),
+        [Intel, Cpu]
+    );
+    assert!(catalog.candidates("av1", Some(Nvidia), false).is_err());
+    assert_eq!(
+        catalog.candidates("h264", None, false).unwrap(),
         [Nvidia, Intel, Cpu]
     );
-    assert_eq!(catalog.candidates("h264", Some(Intel)).unwrap(), [Intel]);
+    assert_eq!(
+        catalog.candidates("h264", Some(Intel), false).unwrap(),
+        [Intel]
+    );
     let req = sample();
     let result = estimate(&catalog, &req.project, &req.preset).unwrap();
     assert_eq!(result["encoders"]["preferred"], "intel");
@@ -114,12 +164,105 @@ fn capability_is_cached_per_codec_and_never_guessed_from_gpu_name() {
 #[test]
 fn cpu_is_always_available_and_needs_no_probe() {
     let encoders = Encoders::new(Path::new("unused"));
-    assert_eq!(encoders.candidates("av1", Some(Cpu)).unwrap(), [Cpu]);
+    assert_eq!(encoders.candidates("av1", Some(Cpu), false).unwrap(), [Cpu]);
     assert!(encoders.detected.get().is_none());
     let no_gpu = mock(&[]);
-    assert_eq!(no_gpu.candidates("hevc", None).unwrap(), [Cpu]);
-    assert_eq!(no_gpu.options("hevc")["preferred"], "cpu");
-    assert!(no_gpu.candidates("hevc", Some(Amd)).is_err());
+    assert_eq!(no_gpu.candidates("hevc", None, false).unwrap(), [Cpu]);
+    assert_eq!(no_gpu.options("hevc", false)["preferred"], "cpu");
+    assert!(no_gpu.candidates("hevc", Some(Amd), false).is_err());
+    assert!(no_gpu.candidates("hevc", Some(Amd), true).is_err());
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe"]
+fn optimizer_auto_with_no_gpu_renders_two_pass_cpu_video() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let bin = Path::new("bin");
+    let encoders = Encoders::new(&bin.join("ffmpeg.exe"));
+    encoders.detected.set(vec![]).unwrap();
+    let mut req = sample();
+    req.preset.mode = "target".into();
+    req.preset.codec = "h264".into();
+    req.preset.target_mb = Some(0.12);
+    req.project.tracks[0].muted = true;
+    req.project.clips[0].duration = 1.;
+    req.project.assets[0].width = 320;
+    req.project.assets[0].height = 180;
+    let phases = std::cell::RefCell::new(Vec::new());
+    let out = dir.path().join("cpu.mp4");
+    let result = crate::render::render(&encoders, &req, &out, &AtomicBool::new(false), |p| {
+        phases.borrow_mut().push(p.phase);
+    })?;
+    let mut phases = phases.into_inner();
+    phases.dedup();
+    assert_eq!(phases, ["analysis", "secondPass", "publishing"]);
+    assert!(result.contains("CPU"));
+    assert_eq!(crate::media::probe(bin, &out)?.codec, "h264");
+    Ok(())
+}
+
+#[test]
+fn optimizer_requires_its_own_probe_and_labels_experimental_devices() {
+    let catalog = mock(&[Amd, Nvidia, Intel]);
+    assert_eq!(catalog.available_with("av1", false, |_| true), HARDWARE);
+    assert_eq!(
+        catalog.available_with("av1", true, |d| d != Intel),
+        [Amd, Nvidia]
+    );
+    assert!(catalog.candidates("av1", Some(Intel), true).is_err());
+    assert_eq!(catalog.candidates("av1", Some(Amd), true).unwrap(), [Amd]);
+    let mut req = sample();
+    req.preset.mode = "target".into();
+    req.preset.target_mb = Some(12.);
+    let result = estimate(&catalog, &req.project, &req.preset).unwrap();
+    let options = &result["encoders"];
+    assert_eq!(options["preferred"], "amd");
+    assert_eq!(options["hardware"][0]["experimental"], false);
+    assert_eq!(options["hardware"][1]["experimental"], true);
+    assert_eq!(options["hardware"][2]["available"], false);
+}
+
+#[test]
+fn optimizer_auto_follows_windows_order_per_codec_with_cpu_last() {
+    let catalog = mock(&[Intel, Nvidia, Amd]);
+    for (codec, usable, preferred, candidates) in [
+        (
+            "h264",
+            vec![Intel, Nvidia, Amd],
+            "intel",
+            vec![Intel, Nvidia, Amd, Cpu],
+        ),
+        ("hevc", vec![Nvidia, Amd], "nvidia", vec![Nvidia, Amd, Cpu]),
+        ("av1", vec![], "cpu", vec![Cpu]),
+    ] {
+        catalog.available_with(codec, true, |d| usable.contains(&d));
+        let mut req = sample();
+        req.preset.mode = "target".into();
+        req.preset.target_mb = Some(4.);
+        req.preset.codec = codec.into();
+        let est = estimate(&catalog, &req.project, &req.preset).unwrap();
+        assert_eq!(est["encoders"]["preferred"], preferred);
+        let plan = crate::render::Plan::new(&req.project, &req.preset).unwrap();
+        assert_eq!(
+            catalog.candidates(codec, plan.driver, true).unwrap(),
+            candidates
+        );
+    }
+    assert_eq!(catalog.candidates("h264", Some(Cpu), true).unwrap(), [Cpu]);
+}
+
+#[test]
+fn amf_preencode_is_limited_to_full_hd_in_both_orientations() {
+    for (size, expected) in [
+        ((1280, 720), "true"),
+        ((1080, 1920), "true"),
+        ((3840, 2160), "false"),
+        ((2160, 3840), "false"),
+    ] {
+        let mut cmd = Command::new("ffmpeg");
+        Amd.optimize(&mut cmd, "hevc", size);
+        assert!(cmd.get_args().eq(["-preencode", expected]));
+    }
 }
 
 #[test]
@@ -216,6 +359,11 @@ fn installed_ffmpeg_recognizes_all_encoder_and_scaler_names() {
                 .output()
                 .unwrap();
             assert!(String::from_utf8_lossy(&help.stdout).contains(&format!("Encoder {name} ")));
+            let mut optimized = Command::new(bin);
+            driver.optimize(&mut optimized, codec, (1280, 720));
+            for option in optimized.get_args().step_by(2) {
+                assert!(String::from_utf8_lossy(&help.stdout).contains(option.to_str().unwrap()));
+            }
         }
         let filter = driver.scale(1280, 720).unwrap();
         let name = filter.split_once('=').unwrap().0;

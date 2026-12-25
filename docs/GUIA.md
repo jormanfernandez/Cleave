@@ -77,16 +77,27 @@ Para un archivo de uso diario, probá **Mayor calidad**. Para conservar exactame
 
 ### Reducir el tamaño sin cambiar la resolución
 
-**Video Optimizer** es la opción **Tamaño objetivo · 2 pasadas** del menú **Perfil**. Podés usarla directamente en **Exportar** o con el [ejemplo para agentes](examples/video-optimizer.jsonl).
+**Video Optimizer** usa [selección automática](examples/video-optimizer-auto.jsonl) por defecto. También podés elegir [dos pasadas por CPU](examples/video-optimizer.jsonl) o [una GPU específica](examples/video-optimizer-amd.jsonl).
 
-1. En **Exportar**, dejá **Resolución** en **Origen** o **Lienzo** y elegí **Perfil → Tamaño objetivo · 2 pasadas**.
+1. En **Exportar**, dejá **Resolución** en **Origen** o **Lienzo** y elegí **Perfil → Tamaño objetivo · CPU o GPU**.
 2. Indicá el peso aproximado del MP4 en **MB**. Para un video de 40 MB probá primero con 30 MB. Si necesitás reducirlo más, probá con 25 MB desde el mismo original. Con un único video completo, el panel compara el objetivo con el archivo original.
-3. Elegí el códec y revisá la tasa de video estimada. Cleave usa la CPU en las dos pasadas. La primera analiza la imagen. La segunda vuelve a leer las fuentes y distribuye los datos entre las escenas. Los montajes largos se procesan por segmentos. El audio AAC se codifica una sola vez.
+3. Elegí el códec y dejá **Codificación** en **Automática**. Junto a esa opción aparece el motor previsto. Al cambiar el códec, Cleave vuelve a comprobar qué motores son compatibles. El mensaje final indica cuál se usó.
 4. Al terminar, revisá el tamaño real y compará las escenas con movimiento, letras pequeñas y texturas finas. La compresión puede perder detalle. El aviso por tasa baja es orientativo. Si hay un límite de subida estricto, dejá un margen porque el tamaño final puede variar.
 
-<a href="images/video-optimizer.png"><img src="images/video-optimizer.png" width="550" alt="Objetivo de 25 MB en dos pasadas con H.264, 1280 × 720 y 30 fps"></a>
+<a href="images/video-optimizer.png"><img src="images/video-optimizer.png" width="550" alt="Objetivo de 25 MB con HEVC, AMD AMF, 1280 × 720 y 30 fps"></a>
 
-El **38,1 %** de la captura compara el objetivo de 25 MB con el archivo original. El MP4 de esta prueba ocupó **24,71 MB**. El [protocolo del agente](MODO_AGENTE.md#escalado-y-video-optimizer) explica cómo consultar el peso real en bytes.
+El **37,7 %** de la captura compara el objetivo con el original. El MP4 de esta prueba sintética ocupó **20,35 MB**. Consultá el tamaño final en el mensaje de exportación o en [el informe del agente](MODO_AGENTE.md#escalado-y-video-optimizer).
+
+| Motor | Cómo funciona |
+| --- | --- |
+| **Automática** (predeterminada) | Busca una GPU que supere la prueba del códec y del perfil. Ante un fallo de aceleración reconocido, prueba las demás GPU disponibles y por último la CPU. |
+| **CPU · 2 pasadas** | Primero analiza el video y después reparte los datos entre las escenas. En montajes largos trabaja por segmentos. Es una buena opción cuando importa mantener la calidad en las escenas más exigentes. |
+| **AMD AMF** | Usa bitrate variable y, hasta 1080p, precodificación asistida de AMF. Por encima de 1080p se desactiva esa ayuda porque en las pruebas 4K60 de la RX 9070 XT podía reducir demasiado el bitrate. |
+| **NVIDIA NVENC** e **Intel Quick Sync** | Experimentales. Automática puede elegirlos si superan la prueba local del perfil. La selección se probó por simulación. Falta validar la codificación en estas placas. |
+
+Con GPU, Cleave mide el MP4 temporal completo, incluido el audio. Si supera el objetivo y queda margen para bajar la tasa de video, hace un segundo intento desde las fuentes. Si ya cabe, entrega el primer MP4. El tamaño es aproximado incluso después del ajuste.
+
+La selección automática prioriza la aceleración disponible. La calidad depende del material, el códec y los MB elegidos. Para comparar, exportá el mismo fragmento con **Automática** y **CPU · 2 pasadas**, manteniendo el mismo códec y objetivo. Revisá los detalles finos durante el movimiento.
 
 ### Codificación
 
@@ -101,11 +112,11 @@ El perfil equilibrado usa el bitrate del primer video y ajusta el objetivo segú
 
 **Automática** respeta el códec elegido. Al recodificar, prueba los motores compatibles en el orden de alto rendimiento de Windows. Si reconoce un fallo de aceleración, puede volver a intentar con otro motor y, por último, con CPU. Si elegís un fabricante manualmente, mantiene ese codificador o informa el fallo. El resultado indica qué motor terminó la exportación.
 
-La primera vez que elegís cada códec, Cleave intenta codificar dos cuadros sintéticos de 640 × 360 por fabricante detectado. No escribe archivos de prueba en disco. Las opciones que fallan quedan deshabilitadas durante esa sesión. Después de cambiar de GPU o actualizar el controlador, cerrá y volvé a abrir Cleave. Si hay dos tarjetas de la misma marca, se ofrece un motor y FFmpeg elige el dispositivo dentro de esa familia.
+La primera vez que elegís cada códec, Cleave intenta codificar dos cuadros sintéticos de 640 × 360 por fabricante detectado. Video Optimizer hace una comprobación independiente de 36 cuadros con los ajustes de ese perfil. No escribe archivos de prueba en disco. Las opciones que fallan quedan deshabilitadas para esa combinación durante la sesión. Después de cambiar de GPU o actualizar el controlador, cerrá y volvé a abrir Cleave. Si hay dos tarjetas de la misma marca, se ofrece un motor y FFmpeg elige el dispositivo dentro de esa familia.
 
 La prueba corta verifica el codificador. La compatibilidad del decodificador, la resolución de salida y la transferencia directa dependen del equipo. Para probar una GPU nueva, exportá primero un fragmento breve y elegí el fabricante explícitamente. Verificá la duración, el audio, la imagen y el motor informado al terminar.
 
-La ruta directa mantiene los cuadros en la GPU para un único clip visual que cubre todo el montaje, incluso con cortes al inicio o al final, sin efectos ni cambios de encuadre. Al reducir proporcionalmente con el filtro **Auto**, los perfiles **Equilibrado** y **Menor tamaño** pueden usar el escalador del fabricante. **Mayor calidad** usa Lanczos con el filtro **Auto**. Si elegís un filtro específico, el escalado se procesa en la CPU. Los títulos, filtros y capas pueden seguir usando la GPU para codificar. Los perfiles **Tamaño objetivo · 2 pasadas** y **Video sin pérdida · H.264** siempre codifican en la CPU.
+La ruta directa mantiene los cuadros en la GPU para un único clip visual compatible que cubre todo el montaje, incluso con cortes al inicio o al final, sin efectos ni cambios de encuadre. Al reducir proporcionalmente con el filtro **Auto**, los perfiles **Equilibrado** y **Menor tamaño** pueden usar el escalador del fabricante. **Mayor calidad** usa Lanczos con el filtro **Auto**. Si elegís un filtro específico, el escalado se procesa en la CPU. Los títulos, filtros y capas pueden seguir usando la GPU para codificar. **Video sin pérdida · H.264** siempre codifica en la CPU.
 
 Cleave puede copiar el flujo de video sin recodificar con un MP4 SDR completo, sin cambios visuales, mismo tamaño y códec, perfil equilibrado y motor automático, en un solo lote de render. La mezcla de audio se genera de nuevo. Las demás salidas son SDR BT.709 de 8 bits. La vista previa de filtros es aproximada. El límite del motor es de 24 horas, hasta 8192 píxeles por eje y 8192 × 4320 píxeles de área. El codificador elegido puede imponer límites menores.
 

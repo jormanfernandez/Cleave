@@ -51,6 +51,9 @@ pub(super) fn encode(
 ) {
     let quality = matches!(mode, "quality" | "target" | "lossless");
     driver.encode(cmd, &plan.codec, quality, direct);
+    if mode == "target" {
+        driver.optimize(cmd, &plan.codec, (plan.width, plan.height));
+    }
     // A second CFR pass can duplicate trailing frames after overlays.
     cmd.args(["-fps_mode:v", "passthrough"]);
     if driver == super::adapters::Driver::Cpu
@@ -67,7 +70,7 @@ pub(super) fn encode(
         cmd.args(["-qp", "0"]);
     } else {
         cmd.args(["-b:v", &plan.bitrate.to_string()]);
-        if mode != "target" {
+        if mode != "target" || driver != super::adapters::Driver::Cpu {
             cmd.args([
                 "-maxrate",
                 &(plan.bitrate * 3 / 2).to_string(),

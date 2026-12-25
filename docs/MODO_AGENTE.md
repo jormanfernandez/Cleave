@@ -27,16 +27,20 @@ Cada ejemplo procesa la entrada completa desde el original. Ejecutá el que te i
 | Ejemplo | Parámetros principales | Salida |
 | --- | --- | --- |
 | [Escalado](examples/escalado.jsonl) · [Ver captura](images/escalado.png) | `width: 1920`, `scaler: "lanczos"`, `mode: "lossless"` | `escalado-1920.mp4` con alto proporcional. La codificación H.264 sin pérdida puede generar archivos grandes. |
-| [Video Optimizer](examples/video-optimizer.jsonl) · [Ver captura](images/video-optimizer.png) | `resolution: 0`, `mode: "target"`, `targetMB: 25` | `optimizado-25mb.mp4` a la resolución del lienzo con dos pasadas de H.264. |
+| [Video Optimizer automático](examples/video-optimizer-auto.jsonl) · [Ver captura](images/video-optimizer.png) | `encoder: "auto"`, `mode: "target"`, `targetMB: 25` | `optimizado-auto-25mb.mp4` con HEVC en una GPU compatible o por CPU. |
+| [Video Optimizer con CPU](examples/video-optimizer.jsonl) | `encoder: "cpu"`, `mode: "target"`, `targetMB: 25` | `optimizado-25mb.mp4` a la resolución del lienzo con dos pasadas de H.264. |
+| [Video Optimizer con AMD](examples/video-optimizer-amd.jsonl) | `encoder: "amd"`, `mode: "target"`, `targetMB: 25` | `optimizado-amd-25mb.mp4` a la resolución del lienzo con HEVC y AMD AMF. |
 
 ```powershell
 .\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\escalado.jsonl
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer-auto.jsonl
 .\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer.jsonl
+.\scripts\Invoke-CleaveAgent.ps1 -Inputs $video -OutputDirectory $destino -Requests .\docs\examples\video-optimizer-amd.jsonl
 ```
 
-Los dos archivos siguen la secuencia `estimate` → `export` → `wait` → `export.verify`. Para adaptar una receta, cambiá el mismo `preset` en las dos primeras solicitudes. Usá un `name` nuevo en `export` si el destino ya existe. Para procesar un recorte guardado, abrí primero el proyecto mediante `project.open` en la misma sesión. Un único `--input` sin proyecto toma el archivo entero.
+Los ejemplos siguen la secuencia `estimate` → `export` → `wait` → `export.verify`. Para adaptar una receta, cambiá el mismo `preset` en las dos primeras solicitudes. Usá un `name` nuevo en `export` si el destino ya existe. Para procesar un recorte guardado, abrí primero el proyecto mediante `project.open` en la misma sesión. Un único `--input` sin proyecto toma el archivo entero.
 
-Con el video sintético de 24 segundos de las capturas, ambos MP4 conservaron 720 fotogramas a 30 fps y audio AAC estéreo. En la última respuesta, `result.ok` fue `true`. Para el objetivo de 25 MB, `result.bytes` fue `24707318`. Esa verificación comprueba la estructura del MP4. Si el peso es un requisito, compará los bytes reales con el límite antes de entregar el archivo.
+Con un video sintético de 24 segundos, los ejemplos de CPU conservaron 720 fotogramas a 30 fps y audio AAC estéreo. En la última respuesta, `result.ok` fue `true`. Para el objetivo de 25 MB, `result.bytes` fue `24707318`. Esa verificación comprueba la estructura del MP4. Si el peso es un requisito, compará los bytes reales con el límite antes de entregar el archivo.
 
 ### Medios, títulos y montaje
 
@@ -144,8 +148,10 @@ Elegí un modo por solicitud. `titles` admite claves o ID y pide por defecto los
 - Cada solicitud elige su `preset`. Omitirlo conserva la resolución, el códec de referencia, el motor automático y el modo `balanced`. Si lo enviás, incluí `resolution` (0, 720, 1080, 1440 o 2160), `codec` (auto, av1, hevc o h264), `encoder` (auto, amd, nvidia, intel o cpu) y `mode` (balanced, quality, small, target o lossless).
 - `resolution: 0` usa el tamaño del lienzo. Si el proyecto trae `canvasShortSide`, conservá ese campo junto con `ratio` para mantener el tamaño del recorte. Sin ese campo se usa el lado corto del primer video o imagen. Una resolución explícita cambia el tamaño de esa exportación y conserva la proporción.
 - Para personalizar la salida, usá `resolution: 0` y agregá `width` o `height` en píxeles pares. Cleave calcula la otra dimensión según el lienzo. Si enviás ambas deben respetar la proporción. El campo opcional `scaler` admite `lanczos`, `spline` o `neighbor`. Usá el mismo preset en la estimación, vista previa y exportación.
-- `mode: "target"` requiere `targetMB` positivo en MB decimales. Incluye el audio y una reserva para el contenedor. El objetivo es aproximado. Las fases `analysis` y `secondPass` se repiten por segmento. `export.verify` devuelve los bytes reales.
-- `mode: "lossless"` conserva sin pérdida los fotogramas ya procesados en SDR de 8 bits, con H.264 (`codec` auto o h264). El audio sigue en AAC. Como el tamaño es variable, `estimate` devuelve `null` para `bytes` y `bitrate`. Tanto `lossless` como `target` usan CPU (`encoder` auto o cpu).
+- `mode: "target"` requiere `targetMB` positivo en MB decimales. Incluye el audio y una reserva para el contenedor. El objetivo es aproximado. Con `encoder: "auto"`, el motor previsto figura en `result.encoders.preferred` de `estimate`. Se prueban las GPU compatibles en el orden de alto rendimiento de Windows. Ante fallos de aceleración reconocidos, Cleave puede cambiar de GPU y finalmente usar la CPU.
+- Para mantener dos pasadas completas en recetas anteriores que usaban `auto` con `target`, cambiá a `encoder: "cpu"`. Las fases `analysis` y `secondPass` se repiten por segmento. Para fijar una GPU, elegí un motor con `available: true` en `result.encoders.hardware`. Se probó `amd` en una RX 9070 XT. `nvidia` e `intel` son experimentales.
+- La fase `optimizing` codifica en la GPU. Si el MP4 excede el objetivo y se puede reducir la tasa, `adjusting` repite la codificación una vez desde el original. Comprobá `result.engine` en `wait` y `result.bytes` en `export.verify`.
+- `mode: "lossless"` conserva sin pérdida los fotogramas ya procesados en SDR de 8 bits, con H.264 (`codec` auto o h264). El audio sigue en AAC. Como el tamaño es variable, `estimate` devuelve `null` para `bytes` y `bitrate`. Requiere CPU (`encoder` auto o cpu).
 - `export` inicia el trabajo. `job` consulta `jobId`, `state`, `phase`, `engine`, `progress` de 0 a 1 y `output`. `cancel` solicita cancelar. `wait` bloquea nuevas solicitudes hasta que termine, así que usá `job` si tenés que poder cancelar. Solo hay un trabajo activo y se conserva el estado del último. Para identificarlo agregá `jobId` a la consulta, cancelación, espera o verificación.
 - **El MP4 está listo cuando `state` es `done`.** `export.verify` contrasta el contenedor, resolución, duración, códec, cadencia de video recodificado y audio AAC estéreo con el plan del último trabajo. `checkAudio` informa señal por canal en tres ventanas. El silencio puede ser intencional. `checkTitles` compara el color de los píxeles de las letras en el centro temporal de cada título visible. Si `next` es numérico, repetí con ese `offset`. Revisá `ok` en cada página. Es un control por muestreo y puede fallar con texto diminuto u oculto por otra capa. La sincronización y el sentido del chiste necesitan revisión audiovisual.
 

@@ -26,3 +26,14 @@ pub(super) fn encode(cmd: &mut Command, codec: &str, quality: bool) {
 pub(super) fn scale(w: u32, h: u32) -> String {
     format!("scale_cuda=w={w}:h={h}:interp_algo=bicubic,setsar=1")
 }
+
+pub(super) fn optimize(cmd: &mut Command) {
+    cmd.args([
+        "-multipass",
+        "fullres",
+        "-rc-lookahead",
+        "16",
+        "-spatial-aq",
+        "1",
+    ]);
+}

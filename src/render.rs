@@ -30,10 +30,10 @@ pub fn estimate(
 ) -> Result<serde_json::Value> {
     let plan = Plan::new(project, preset)?;
     let mut value = serde_json::to_value(&plan)?;
-    value["encoders"] = if matches!(preset.mode.as_str(), "target" | "lossless") {
+    value["encoders"] = if preset.mode == "lossless" {
         serde_json::json!({"preferred": Driver::Cpu, "hardware": []})
     } else {
-        encoders.options(&plan.codec)
+        encoders.options(&plan.codec, preset.mode == "target")
     };
     if preset.mode == "lossless" {
         value["bytes"] = serde_json::Value::Null;
@@ -45,7 +45,7 @@ pub fn estimate(
 pub fn validate_encoder(encoders: &Encoders, request: &Export) -> Result<()> {
     let plan = Plan::new(&request.project, &request.preset)?;
     if plan.driver.is_some() {
-        encoders.candidates(&plan.codec, plan.driver)?;
+        encoders.candidates(&plan.codec, plan.driver, request.preset.mode == "target")?;
     }
     Ok(())
 }
@@ -163,9 +163,14 @@ pub fn render(
     let engine = if ranges.len() == 1 && render.plan.can_copy(request) {
         render.run(&ranges, Driver::Cpu, true, &progress)?
     } else {
-        let candidates = encoders.candidates(&render.plan.codec, render.plan.driver)?;
+        let target = request.preset.mode == "target";
+        let candidates = encoders.candidates(&render.plan.codec, render.plan.driver, target)?;
         retry::drivers(&candidates, cancelled, |driver| {
-            render.run(&ranges, driver, false, &progress)
+            if target && driver != Driver::Cpu {
+                render.gpu_target(&ranges, driver, &progress)
+            } else {
+                render.run(&ranges, driver, false, &progress)
+            }
         })?
     };
     ensure!(!cancelled.load(Ordering::Relaxed), "Exportación cancelada");
@@ -243,7 +248,7 @@ impl Render<'_> {
                 });
             };
             let segment = multiple.then_some(part.as_path());
-            if self.request.preset.mode == "target" {
+            if self.request.preset.mode == "target" && driver == Driver::Cpu {
                 self.two_pass(range.clone(), segment, report)?;
             } else {
                 let phase = if copy { "copying" } else { "encoding" };
@@ -285,6 +290,14 @@ impl Render<'_> {
         });
         let c = visuals.next()?;
         let a = p.assets.iter().find(|a| a.id == c.asset)?;
+        // On the 720p benchmark, software decoding fed AMF faster and avoided
+        // quality dips with direct D3D11 surfaces. Keep hardware encoding.
+        if self.request.preset.mode == "target"
+            && driver == Driver::Amd
+            && a.width.max(a.height) < 1920
+        {
+            return None;
+        }
         let (w, h) = (self.plan.width, self.plan.height);
         if visuals.next().is_some()
             || a.kind != "video"

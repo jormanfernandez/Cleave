@@ -43,8 +43,8 @@ export function settingsMarkup(project: Project) {
       <label class="stack">${tr('codec')}<select id="codec"><option value="auto">${tr('matchSource')}</option>
         <option value="av1">AV1</option><option value="hevc">HEVC / H.265</option><option value="h264">H.264</option>
       </select></label>
-      <label class="stack">${tr('encoder')}<select id="encoder"><option value="auto">${tr('auto')}</option>
-        <option value="cpu">CPU · Software</option></select></label>
+      <label class="stack">${tr('encoder')}<select id="encoder"><option id="autoEncoder" value="auto">${tr('auto')}</option>
+        <option id="cpuEncoder" value="cpu">CPU · Software</option></select></label>
     </div>
     <small id="scaleInfo" hidden></small>
   </fieldset>`
@@ -134,7 +134,9 @@ function bindSize(project: Project, update: Refresh) {
 function bindProfile(original: number, update: Refresh) {
   const mode = input('mode'), codec = input('codec'), encoder = input('encoder')
   const mb = input('targetMB')
-  let previousCodec = '', previousEncoder = ''
+  let previousCodec = ''
+  let standardEncoder = 'auto', targetEncoder = 'auto'
+  let previousMode = mode.value
   mode.onchange = () => {
     const target = mode.value === 'target'
     const lossless = mode.value === 'lossless'
@@ -142,17 +144,18 @@ function bindProfile(original: number, update: Refresh) {
     if (lossless) codec.value = 'h264'
     else if (codec.disabled) codec.value = previousCodec
     codec.disabled = lossless
-    if (target || lossless) {
-      if (!encoder.disabled) previousEncoder = encoder.value
-      encoder.value = 'cpu'
-    } else if (encoder.disabled) encoder.value = previousEncoder
-    encoder.disabled = target || lossless
+    if (previousMode === 'target') targetEncoder = encoder.value
+    else if (previousMode !== 'lossless') standardEncoder = encoder.value
+    previousMode = mode.value
+    encoder.disabled = lossless
+    encoder.value = lossless ? 'cpu' : target ? targetEncoder : standardEncoder
+    $('cpuEncoder').textContent = target ? tr('cpuPasses') : 'CPU · Software'
     $('sizeGoal').hidden = !target
     if (target && !mb.value) {
       const reference = original || Number($('estimate').dataset.bytes)
       if (reference) mb.value = String(Math.max(0.01, Number((reference * 0.75 / 1e6).toFixed(2))))
     }
-    $('estimateHint').textContent = tr(target ? 'twoPassHint' : lossless ? 'losslessHint' : 'estimateHint')
+    $('estimateHint').textContent = tr(lossless ? 'losslessHint' : target ? 'autoTargetHint' : 'estimateHint')
     update()
   }
   mb.oninput = () => update(true)

@@ -73,6 +73,15 @@ impl Driver {
         }
     }
 
+    pub fn optimize(self, cmd: &mut Command, codec: &str, size: (u32, u32)) {
+        match self {
+            Self::Amd => amd::optimize(cmd, size),
+            Self::Nvidia => nvidia::optimize(cmd),
+            Self::Intel => intel::optimize(cmd, codec),
+            Self::Cpu => {}
+        }
+    }
+
     pub fn encode(self, cmd: &mut Command, codec: &str, quality: bool, direct: bool) {
         match self {
             Self::Amd => amd::encode(cmd, codec, quality),
@@ -123,11 +132,12 @@ fn software(cmd: &mut Command, codec: &str, quality: bool) {
 }
 
 // The FFmpeg build may expose an encoder even on machines without that GPU.
-// Probe only on demand, at most once per codec per Studio, including concurrent requests.
+// Probe on demand, once per codec and profile per Studio, including concurrent requests.
 pub struct Encoders {
     pub(super) ffmpeg: PathBuf,
     detected: OnceLock<Vec<Driver>>,
     codecs: [OnceLock<Vec<Driver>>; CODECS.len()],
+    optimizer: [OnceLock<Vec<Driver>>; CODECS.len()],
 }
 
 impl Encoders {
@@ -136,18 +146,31 @@ impl Encoders {
             ffmpeg: ffmpeg.to_owned(),
             detected: OnceLock::new(),
             codecs: Default::default(),
+            optimizer: Default::default(),
         }
     }
 
-    fn available(&self, codec: &str) -> &[Driver] {
-        self.available_with(codec, |driver| probe::encode(&self.ffmpeg, driver, codec))
+    fn available(&self, codec: &str, target: bool) -> &[Driver] {
+        self.available_with(codec, target, |driver| {
+            probe::encode(&self.ffmpeg, driver, codec, target)
+        })
     }
 
-    fn available_with(&self, codec: &str, mut supported: impl FnMut(Driver) -> bool) -> &[Driver] {
+    fn available_with(
+        &self,
+        codec: &str,
+        target: bool,
+        mut supported: impl FnMut(Driver) -> bool,
+    ) -> &[Driver] {
         let Some(index) = CODECS.iter().position(|c| *c == codec) else {
             return &[];
         };
-        self.codecs[index].get_or_init(|| {
+        let cache = if target {
+            &self.optimizer
+        } else {
+            &self.codecs
+        };
+        cache[index].get_or_init(|| {
             self.detected
                 .get_or_init(probe::detect)
                 .iter()
@@ -157,10 +180,11 @@ impl Encoders {
         })
     }
 
-    pub(super) fn options(&self, codec: &str) -> serde_json::Value {
-        let available = self.available(codec);
+    pub(super) fn options(&self, codec: &str, target: bool) -> serde_json::Value {
+        let available = self.available(codec, target);
+        let preferred = available.first().copied().unwrap_or(Driver::Cpu);
         serde_json::json!({
-            "preferred": available.first().copied().unwrap_or(Driver::Cpu),
+            "preferred": preferred,
             "hardware": HARDWARE.map(|driver| serde_json::json!({
                 "id": driver,
                 "label": driver.label(),
@@ -170,17 +194,22 @@ impl Encoders {
         })
     }
 
-    pub(super) fn candidates(&self, codec: &str, selected: Option<Driver>) -> Result<Vec<Driver>> {
+    pub(super) fn candidates(
+        &self,
+        codec: &str,
+        selected: Option<Driver>,
+        target: bool,
+    ) -> Result<Vec<Driver>> {
         if let Some(driver) = selected {
             ensure!(
-                driver == Driver::Cpu || self.available(codec).contains(&driver),
+                driver == Driver::Cpu || self.available(codec, target).contains(&driver),
                 "{} no está disponible para {}. Elegí Automática o CPU.",
                 driver.label(),
                 codec.to_uppercase()
             );
             return Ok(vec![driver]);
         }
-        let mut drivers = self.available(codec).to_vec();
+        let mut drivers = self.available(codec, target).to_vec();
         drivers.push(Driver::Cpu);
         Ok(drivers)
     }
