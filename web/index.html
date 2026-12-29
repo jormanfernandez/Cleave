@@ -96,6 +96,10 @@
             <button id="start" class="primary"><i data-i="FolderPlus"></i><span data-label="chooseFiles"></span></button>
           </div>
         </div>
+        <div class="scrubber">
+          <input id="scrub" type="range" min="0" max="0" value="0" step="any" data-aria-label="playhead">
+          <output id="scrubTime" for="scrub" hidden></output>
+        </div>
         <div class="transport">
           <div class="clock">
             <input

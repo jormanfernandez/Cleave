@@ -4,6 +4,7 @@ import type { Asset, Clip, Kind, Project } from './types'
 import * as T from './timeline.mjs'
 import { Tracks } from './tracks'
 import { Preview } from './preview'
+import { bindScrubber, scrubPosition } from './scrubber'
 import { Inspector } from './inspector'
 import { Handles } from './handles'
 import { bindQuickMenu } from './quick'
@@ -66,6 +67,7 @@ const preview = new Preview(canvas, {
   time: () => time,
   tick,
   notify,
+  fault: (kind) => void api('fault', kind).catch(() => {}),
   state: (playing) => {
     $('play').innerHTML = icon(playing ? 'Pause' : 'Play')
     handles.update()
@@ -175,6 +177,7 @@ function tick(t: number) {
   time = t
   if (document.activeElement !== input('position')) input('position').value = clock(t)
   tracks.tick(t)
+  scrubPosition(t)
   if (!preview.playing) handles.update()
 }
 function seek(t: number) {
@@ -206,8 +209,11 @@ function render() {
   button('redo').disabled = !after.length
   button('takeFrame').disabled = !p.assets.some((a) => a.kind === 'video') || capturing
   const has = p.clips.length > 0
-  for (const id of ['export', 'play', 'home', 'end', 'next', 'prev']) button(id).disabled = !has
-  $('duration').textContent = clock(T.length(p))
+  for (const id of ['export', 'play', 'home', 'end', 'next', 'prev', 'fullscreen']) button(id).disabled = !has
+  const duration = T.length(p)
+  $('duration').textContent = clock(duration)
+  input('scrub').max = String(duration)
+  input('scrub').disabled = !has
   $('empty').hidden = has
   canvas.hidden = !has
   $('empty').querySelector('h1')!.textContent = p.assets.length ? tr('addClip') : tr('welcome')
@@ -514,6 +520,25 @@ function help() {
 function keyboard(e: KeyboardEvent) {
   if (dialog.open) return
   const key = e.key.toLowerCase()
+  if (document.fullscreenElement) {
+    if (key === 'escape') {
+      void document.exitFullscreen().catch(notify)
+      return
+    }
+    if (e.target === input('position')) {
+      if (key === 'enter') input('position').blur()
+      return
+    }
+    const controls: Record<string, string> = {
+      ' ': 'play', arrowleft: 'prev', arrowright: 'next', home: 'home', end: 'end',
+    }
+    const control = controls[key]
+    if (control && !e.ctrlKey && !e.altKey) {
+      e.preventDefault()
+      if (!e.repeat || control !== 'play') button(control).click()
+    }
+    return
+  }
   if (e.ctrlKey && key === 'w') {
     e.preventDefault()
     if (e.target instanceof HTMLElement) e.target.blur()
@@ -642,18 +667,16 @@ function controls() {
   }
   input('position').onchange = () => {
     try {
-      seek(seconds(input('position').value))
+      const requested = seconds(input('position').value)
+      const duration = T.length(p)
+      const atEnd = Math.abs(duration - requested) <= 0.0005 || (document.fullscreenElement && requested > duration)
+      seek(atEnd ? duration : requested)
     } catch (e) {
       notify(e)
     }
     input('position').value = clock(time)
   }
-  $('fullscreen').onclick = () =>
-    void (
-      document.fullscreenElement
-        ? document.exitFullscreen()
-        : document.querySelector('.monitor')!.requestFullscreen()
-    ).catch(notify)
+  bindScrubber(preview, current, () => time)
   const grip = $('grip')
   grip.onpointerdown = (e) => {
     grip.setPointerCapture(e.pointerId)

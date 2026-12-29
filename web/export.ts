@@ -22,7 +22,6 @@ interface Estimate {
 }
 let busy = false
 let current: Job | undefined
-let request = 0
 export function exporting() {
   return busy
 }
@@ -142,6 +141,13 @@ export function showExport(project: Project) {
     <div class="actions"><button id="back">${tr('cancel')}</button><button disabled class="primary" id="saveVideo">${icon('ArrowUpFromLine')} ${tr('saveMP4')}</button></div>`,
   )
   let timer = 0
+  let request = 0
+  const panel = $('estimate')
+  const visible = (id: number) => id === request && dialog.open && panel.isConnected
+  dialog.addEventListener('close', () => {
+    ++request
+    window.clearTimeout(timer)
+  }, { once: true })
   let ready: { options: Preset; size: [number, number] } | undefined
   function update(typing = false) {
     window.clearTimeout(timer)
@@ -153,22 +159,22 @@ export function showExport(project: Project) {
     else void estimate(id)
   }
   async function estimate(id: number) {
-    if (id !== request || !$('estimate')) return
+    if (!visible(id)) return
     try {
       const options = preset()
       const est = await api<Estimate>('estimate', { project, preset: options, titles: {} })
-      if (id !== request || !$('estimate')) return
+      if (!visible(id)) return
       const valid = updateEncoders(est, options.mode === 'target')
       showEstimate(est, options, T.length(project))
       if (valid) ready = { options, size: [est.width, est.height] }
       button('saveVideo').disabled = !valid
     } catch (e) {
-      if (id === request && $('estimate')) {
+      if (visible(id)) {
         $('encoderHint').hidden = true
         $('estimate').textContent = e instanceof Error ? e.message : String(e)
       }
     } finally {
-      if (id === request && $('estimate')) $('estimate').setAttribute('aria-busy', 'false')
+      if (visible(id)) panel.setAttribute('aria-busy', 'false')
     }
   }
   const preset = bindSettings(project, update)

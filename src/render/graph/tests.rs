@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::{Effect, Transition};
 use crate::render::{render, tests::sample, Encoders};
 use std::sync::atomic::AtomicBool;
 
@@ -181,6 +182,156 @@ fn stream_hashes(mut cmd: Command) -> Result<String> {
         String::from_utf8_lossy(&result.stderr)
     );
     Ok(String::from_utf8(result.stdout)?)
+}
+
+fn video_frames(req: &Export, temp: &Path, frames: Range<u64>) -> Result<Vec<u8>> {
+    let plan = Plan::new(&req.project, &req.preset)?;
+    let mut cmd = Command::new(FFMPEG);
+    cmd.args(["-v", "error", "-xerror"]);
+    compose(&mut cmd, req, &plan, frames, temp, VideoPath::VideoOnly)?;
+    let output = cmd
+        .args(["-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn transitions_use_clip_time_for_stills_video_and_partial_renders() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut req = variable_rate_input(dir.path())?;
+    for clip in &mut req.project.clips {
+        clip.start = 0.5;
+        clip.duration = 2.;
+    }
+    let plan = Plan::new(&req.project, &req.preset)?;
+    let fps = plan.fps;
+    let at = |t: f64| ((t + 0.5) * fps - 1e-6).ceil() as u64;
+    let pixels = (plan.width * plan.height) as usize;
+    for kind in [Effect::Fade, Effect::White, Effect::Wipe, Effect::Slide] {
+        let clip = &mut req.project.clips[0];
+        let effect = Some(Transition { kind, seconds: 0.6 });
+        clip.transition_in = effect;
+        clip.transition_out = effect;
+        let frames = video_frames(&req, dir.path(), 0..plan.frames)?;
+        assert_eq!(frames.len(), pixels * plan.frames as usize);
+        let frame = |n: u64| &frames[n as usize * pixels..(n as usize + 1) * pixels];
+        let mean = |n: u64| frame(n).iter().map(|&v| u64::from(v)).sum::<u64>() / pixels as u64;
+        assert!(mean(at(1.)) > 70);
+        if kind == Effect::White {
+            assert!(mean(at(0.)) > 220 && mean(plan.frames - 1) > 220);
+        } else {
+            assert!(mean(at(0.)) < 18 && mean(plan.frames - 1) < 20, "{kind:?}");
+        }
+        for n in [at(0.25), at(1.75)] {
+            let single = video_frames(&req, dir.path(), n..n + 1)?;
+            assert_eq!(single.len(), pixels);
+            let diff: usize = frame(n)
+                .iter()
+                .zip(single)
+                .map(|(&a, b)| a.abs_diff(b) as usize)
+                .sum();
+            assert!(
+                diff < 3 * pixels,
+                "slice of {kind:?} at {n} differs by {}",
+                diff / pixels
+            );
+        }
+    }
+    let still = dir.path().join("still.png");
+    assert!(Command::new(FFMPEG)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=160x90",
+            "-frames:v",
+            "1"
+        ])
+        .arg(&still)
+        .status()?
+        .success());
+    let asset = &mut req.project.assets[0];
+    asset.path = still.to_string_lossy().into_owned();
+    asset.kind = "image".into();
+    asset.bytes = 0;
+    req.project.clips[0].transition_in = Some(Transition {
+        kind: Effect::Fade,
+        seconds: 1.,
+    });
+    let frames = video_frames(&req, dir.path(), 0..75)?;
+    assert_eq!(frames.len(), pixels * 75);
+    assert!(frames[pixels * 15] < 5);
+    assert!((120..135).contains(&frames[pixels * 30]));
+    assert!(frames[pixels * 45] > 245);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires bin/ffmpeg.exe and bin/ffprobe.exe"]
+fn audio_envelope_survives_slice_boundaries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut req = variable_rate_input(dir.path())?;
+    for clip in &mut req.project.clips {
+        clip.duration = 2.;
+    }
+    let sound = &mut req.project.clips[1];
+    sound.transition_in = Some(Transition {
+        kind: Effect::Fade,
+        seconds: 0.6,
+    });
+    sound.transition_out = sound.transition_in;
+    let plan = Plan::new(&req.project, &req.preset)?;
+    let render = |range| -> Result<Vec<i16>> {
+        let mut cmd = Command::new(FFMPEG);
+        cmd.args(["-v", "error", "-xerror"]);
+        compose(
+            &mut cmd,
+            &req,
+            &plan,
+            range,
+            dir.path(),
+            VideoPath::Compose(None),
+        )?;
+        let mut audio = Command::new(FFMPEG);
+        for arg in cmd.get_args() {
+            audio.arg(arg);
+            if arg == "[vout]" {
+                audio.args(["-f", "null", "NUL"]);
+            }
+        }
+        let pcm = audio.args(["-f", "s16le", "-"]).output()?;
+        assert!(
+            pcm.status.success(),
+            "{}",
+            String::from_utf8_lossy(&pcm.stderr)
+        );
+        Ok(pcm
+            .stdout
+            .chunks_exact(2)
+            .map(|v| i16::from_le_bytes([v[0], v[1]]))
+            .collect())
+    };
+    let full = render(0..plan.frames)?;
+    let peak = |s: &[i16]| s.iter().map(|x| x.unsigned_abs()).max().unwrap();
+    let level = peak(&full);
+    assert!(
+        level > 1000
+            && peak(&full[..960]) < level / 30
+            && peak(&full[full.len() - 960..]) < level / 30
+    );
+    let first = (0.3 * plan.fps).round() as u64;
+    let segment = render(first..first + 1)?;
+    let ratio = f64::from(peak(&segment)) / f64::from(level);
+    assert!((0.45..0.65).contains(&ratio), "{ratio}");
+    Ok(())
 }
 
 #[test]

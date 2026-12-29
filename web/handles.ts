@@ -49,6 +49,7 @@ export class Handles {
     $('cropMode').onclick = () => this.setMode(this.mode === 'crop' ? 'resize' : 'crop')
     this.stage.addEventListener('pointerdown', (e) => this.start(e))
     this.canvas.ondblclick = (e) => {
+      if (document.fullscreenElement) return
       const c = this.hit(e.clientX, e.clientY)
       if (c && !c.asset) {
         this.host.select(c.id)
@@ -144,7 +145,7 @@ export class Handles {
     }
   }
   private start(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary || this.cancelDrag) return
+    if (document.fullscreenElement || e.button !== 0 || !e.isPrimary || this.cancelDrag) return
     const target = e.target as HTMLElement
     const handle = target.dataset.dir
     if (target !== this.canvas && !handle) return

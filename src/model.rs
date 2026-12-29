@@ -52,6 +52,21 @@ fn is_unit(value: &f64) -> bool {
     *value == 1.0
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    Fade,
+    White,
+    Slide,
+    Wipe,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Transition {
+    pub kind: Effect,
+    pub seconds: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
@@ -64,6 +79,18 @@ pub struct Clip {
     pub start: f64,
     pub offset: f64,
     pub duration: f64,
+    #[serde(
+        default,
+        rename = "transitionIn",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transition_in: Option<Transition>,
+    #[serde(
+        default,
+        rename = "transitionOut",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transition_out: Option<Transition>,
     pub x: f64,
     pub y: f64,
     pub zoom: f64,
@@ -89,6 +116,28 @@ pub struct Clip {
     pub color: String,
     #[serde(rename = "box")]
     pub box_bg: bool,
+}
+
+impl Clip {
+    pub fn has_transitions(&self) -> bool {
+        self.transition_in.is_some() || self.transition_out.is_some()
+    }
+
+    pub fn valid_transitions(&self, track: &str) -> bool {
+        let mut total = 0.;
+        for effect in [self.transition_in, self.transition_out]
+            .into_iter()
+            .flatten()
+        {
+            if effect.seconds <= 0.
+                || !(track == "video" || track == "audio" && effect.kind == Effect::Fade)
+            {
+                return false;
+            }
+            total += effect.seconds;
+        }
+        total <= self.duration + 1e-7
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -313,6 +313,7 @@ impl Render<'_> {
                     .fold(0., f64::max)
             || c.filter != "none"
             || c.blur != 0.
+            || c.has_transitions()
             || c.x != 0.5
             || c.y != 0.5
             || c.zoom != 1.

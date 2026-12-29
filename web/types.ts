@@ -23,6 +23,10 @@ export interface Track {
   muted: boolean
   locked: boolean
 }
+export interface Transition {
+  kind: 'fade' | 'white' | 'slide' | 'wipe'
+  seconds: number
+}
 export interface Clip {
   id: string
   agentKey?: string
@@ -33,6 +37,8 @@ export interface Clip {
   start: number
   offset: number
   duration: number
+  transitionIn?: Transition
+  transitionOut?: Transition
   x: number
   y: number
   zoom: number

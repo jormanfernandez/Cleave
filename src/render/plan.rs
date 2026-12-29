@@ -115,6 +115,7 @@ impl Plan {
                 .iter()
                 .all(|other| other.start + other.duration <= a.duration + 1e-6)
             && c.blur == 0.
+            && !c.has_transitions()
             && c.filter == "none"
             && c.x == 0.5
             && c.y == 0.5

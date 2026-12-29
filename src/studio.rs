@@ -212,7 +212,12 @@ impl Studio {
             "storage" => Ok(self.cache.store.stats()),
             "clear-cache" => self.cache.store.clear(),
             "fault" => {
-                self.cache.store.fault("ui-unhandled");
+                let kind = match serde_json::from_slice::<&str>(body) {
+                    Ok("preview-stall") => "preview-stall",
+                    Ok("preview-error") => "preview-error",
+                    _ => "ui-unhandled",
+                };
+                self.cache.store.fault(kind);
                 Ok(json!(true))
             }
             "list" => self.library(),

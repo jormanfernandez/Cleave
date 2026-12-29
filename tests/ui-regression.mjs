@@ -229,6 +229,13 @@ try {
   assert.equal(await page.inputValue('#encoder'), 'nvidia')
   assert(await page.isEnabled('#saveVideo'))
   await page.click('#back')
+  await hold('estimate')
+  await page.click('#export')
+  await pending()
+  await page.click('#close')
+  await release(capabilities('av1', 'intel'))
+  assert(await page.isHidden('#dialog'))
+  assert.equal(await page.getAttribute('#estimate', 'aria-busy'), 'true')
   assert.deepEqual(errors, [])
   console.log('OK · Apertura, cancelación, edición, guardado, marcadores y selección de GPU')
 } finally {

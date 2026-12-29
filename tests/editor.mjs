@@ -16,6 +16,7 @@ import assert from 'node:assert/strict'
 import { testCanvasCrop, testDirect } from './direct.mjs'
 import { testLibrary } from './library.mjs'
 import { testDrag } from './drag.mjs'
+import { testTransitions } from './transitions.mjs'
 import { testLanguage, switchLanguage } from './language.mjs'
 
 mkdirSync('.local', { recursive: true })
@@ -260,6 +261,7 @@ try {
   await click('#storageDone')
   await testLibrary({ page, dir, click, shot, output })
   await testCanvasCrop({ page, dir, click, change, shot, run, output })
+  if (!process.env.CLEAVE_SAMPLE) await testTransitions({ page, click, change, shot, run, output })
   assert.equal(statSync(source).mtimeMs, original.mtimeMs)
   assert.deepEqual(errors, [])
   passed = true

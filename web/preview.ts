@@ -1,6 +1,6 @@
 import { tr } from './i18n.mjs'
 import type { Asset, Clip, Project, Track } from './types'
-import { clamp, end, fps, length } from './timeline.mjs'
+import { clamp, end, fps, length, transitionLevel } from './timeline.mjs'
 import { pictureRect, titleLayout } from './geometry'
 
 export interface PreviewHost {
@@ -9,6 +9,7 @@ export interface PreviewHost {
   tick: (seconds: number) => void
   state: (playing: boolean) => void
   notify: (message: string) => void
+  fault: (kind: 'preview-stall' | 'preview-error') => void
   url: (asset: Asset, stream?: number) => string
   proxy: (asset: Asset) => Promise<string>
 }
@@ -23,7 +24,7 @@ const looks: Record<string, string> = {
   vivid: 'saturate(135%) contrast(108%)',
 }
 
-function drawPicture(ctx: Context, clip: Clip, image: Picture) {
+function drawPicture(ctx: Context, clip: Clip, image: Picture, time: number) {
   const w = image instanceof HTMLVideoElement ? image.videoWidth : image.naturalWidth
   const h = image instanceof HTMLVideoElement ? image.videoHeight : image.naturalHeight
   if (!w || !h) return
@@ -36,9 +37,33 @@ function drawPicture(ctx: Context, clip: Clip, image: Picture) {
   const { left: x, top: y, width: dw, height: dh } = pictureRect(clip, { width: w, height: h }, ctx.canvas)
   const blur = (clip.blur * Math.min(width, height)) / 1080
   const look = looks[clip.filter] || ''
-  ctx.filter = blur ? (look ? look + ' ' : '') + 'blur(' + blur + 'px)' : look || 'none'
-  ctx.drawImage(image, w * left, h * top, sw, sh, x, y, dw, dh)
-  ctx.filter = 'none'
+  let filter = blur ? look + ' blur(' + blur + 'px)' : look
+  const amount = transitionLevel(clip, time)
+  if (amount < 1) {
+    ctx.save()
+    const entering = clip.transitionIn && time < clip.start + clip.transitionIn.seconds
+    const kind = (entering ? clip.transitionIn : clip.transitionOut)?.kind
+    if (kind === 'fade') ctx.globalAlpha = amount
+    if (kind === 'white') filter += ` invert(1) brightness(${amount}) invert(1)`
+    if (kind === 'slide') {
+      ctx.translate((entering ? 1 : -1) * (1 - amount) * width, 0)
+      ctx.beginPath()
+      ctx.rect(0, 0, width, height)
+      ctx.clip()
+    }
+    if (kind === 'wipe') {
+      ctx.beginPath()
+      ctx.rect(entering ? 0 : width * (1 - amount), 0, width * amount, height)
+      ctx.clip()
+    }
+  }
+  try {
+    ctx.filter = filter || 'none'
+    ctx.drawImage(image, w * left, h * top, sw, sh, x, y, dw, dh)
+  } finally {
+    if (amount < 1) ctx.restore()
+    else ctx.filter = 'none'
+  }
 }
 
 function drawTitle(ctx: Context, clip: Clip, view: { width: number; height: number } = ctx.canvas) {
@@ -97,12 +122,15 @@ class Player {
   private volume = 0
   private offset = NaN
   private discontinuity = true
+  private retried = false
+  private decoded = false
 
   constructor(
     kind: Asset['kind'],
     url: string | Promise<string>,
     redraw: () => void,
     failure: (message?: string) => void,
+    private extracting: boolean,
   ) {
     const fail = (message?: string) => {
       if (this.disposed || this.failed) return
@@ -127,8 +155,23 @@ class Player {
         if (media instanceof HTMLVideoElement && !media.videoWidth) fail()
         else redraw()
       }
-      media.onloadeddata = media.oncanplay = media.onseeked = media.onended = redraw
-      media.onerror = () => fail()
+      media.onloadeddata = () => {
+        this.decoded = true
+        redraw()
+      }
+      media.oncanplay = media.onseeked = media.onended = redraw
+      media.onerror = () => {
+        // A transient seek/decode error on a known playable source shouldn't
+        // trigger conversion of an entire long recording.
+        if (this.decoded && !this.retried && !this.disposed &&
+            (media.error?.code === MediaError.MEDIA_ERR_NETWORK || media.error?.code === MediaError.MEDIA_ERR_DECODE)) {
+          this.retried = true
+          this.requested = NaN
+          this.discontinuity = true
+          media.load()
+          redraw()
+        } else fail()
+      }
     }
     const element = (this.media ?? this.picture)!
     if (typeof url === 'string') element.src = url
@@ -151,6 +194,15 @@ class Player {
   time() {
     const m = this.media
     if (m && !this.failed && !m.paused && !m.ended && !m.seeking) return m.currentTime - this.offset
+  }
+
+  get preparing() {
+    const media = this.media
+    return !this.failed && media && (!media.src || (this.extracting && !media.readyState))
+  }
+
+  get unavailable() {
+    return this.failed
   }
 
   // Coalesce pointer moves while a decoder is already seeking to a keyframe.
@@ -187,10 +239,11 @@ class Player {
     }
   }
 
-  gain(value: number, context?: AudioContext) {
+  gain(value: number, context?: AudioContext, fading = false) {
     const m = this.media
     if (!m || this.failed) return
-    if (value > 0 && context && !this.level) {
+    const audible = value > 0 || fading
+    if (audible && context && !this.level) {
       this.source = context.createMediaElementSource(m)
       this.level = context.createGain()
       this.level.channelCountMode = 'explicit'
@@ -198,13 +251,18 @@ class Player {
       this.level.gain.value = value
       this.source.connect(this.level).connect(context.destination)
     }
-    if (this.level && this.volume !== value) {
-      this.level.gain.setTargetAtTime(value, this.level.context.currentTime, 0.005)
+    if (this.level && (m.paused || this.volume !== value)) {
+      const { gain, context } = this.level
+      if (m.paused) {
+        gain.cancelScheduledValues(context.currentTime)
+        gain.setValueAtTime(value, context.currentTime)
+      } else gain.setTargetAtTime(value, context.currentTime, 0.005)
     }
     this.volume = value
-    m.muted = !value
-    m.preservesPitch = !!value
-    m.volume = this.level ? 1 : Math.min(1, value)
+    if (m.muted === audible) m.muted = !audible
+    if (m.preservesPitch !== audible) m.preservesPitch = audible
+    const volume = this.level ? 1 : Math.min(1, value)
+    if (m.volume !== volume) m.volume = volume
   }
 
   play(onError: (error: Error) => void) {
@@ -220,8 +278,8 @@ class Player {
     this.media?.pause()
   }
 
-  draw(ctx: Context, clip: Clip) {
-    if (this.picture && !this.failed) drawPicture(ctx, clip, this.picture)
+  draw(ctx: Context, clip: Clip, time: number) {
+    if (this.picture && !this.failed) drawPicture(ctx, clip, this.picture, time)
   }
 
   dispose() {
@@ -244,7 +302,7 @@ class Player {
 type Lane = { track: Track; clips: Clip[] }
 type Active = { track: Track; clip: Clip; asset?: Asset }
 type Layer = { clip: Clip; input?: Input }
-type Input = { player: Player; volume: number }
+type Input = { player: Player; volume: number; fades?: { clip: Clip; volume: number }[] }
 
 function lanes(project: Project): Lane[] {
   const byId = new Map<string, Clip[]>()
@@ -295,6 +353,9 @@ export class Preview {
   private precise = true
   private draft?: Clip
   private projectId = ''
+  private wakeup = 0
+  private waitingSince = 0
+  private retrying = false
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -328,9 +389,20 @@ export class Preview {
     this.extracted.clear()
   }
 
+  // Only explicit navigation or Play retries a failed input. Replanning in
+  // response to its own error would keep requesting a missing file forever.
+  private retryUnavailable() {
+    for (const [key, input] of this.inputs) {
+      if (!input.player.unavailable) continue
+      input.player.dispose()
+      this.inputs.delete(key)
+    }
+  }
+
   refresh() {
     const project = this.host.project()
     if (this.projectId !== project.id) {
+      this.resetWait()
       this.clearCache()
       this.projectId = project.id
       for (const input of this.inputs.values()) input.player.dispose()
@@ -338,14 +410,18 @@ export class Preview {
     }
     this.assets = new Map(project.assets.map((a) => [a.id, a]))
     this.lanes = lanes(project)
+    const previousDuration = this.duration
     this.duration = length(project)
     this.rate = fps(project)
     if (this.running && this.host.time() >= this.duration) this.pause()
+    if (this.duration < previousDuration && this.host.time() > this.duration) this.seek(this.duration)
     this.boundary = -1
     this.redraw()
   }
 
   seek(time: number) {
+    this.resetWait()
+    this.retryUnavailable()
     this.freeze()
     this.precise = true
     this.host.tick(Number.isFinite(time) ? Math.max(0, time) : 0)
@@ -356,6 +432,8 @@ export class Preview {
   toggle() {
     if (this.running) return this.pause()
     if (!this.duration || this.destroyed) return
+    this.resetWait()
+    this.retryUnavailable()
     if (this.host.time() >= this.duration) this.seek(0)
     this.audio ??= new AudioContext()
     this.audio.resume().catch(this.interrupted)
@@ -368,6 +446,7 @@ export class Preview {
   pause() {
     if (!this.running) return
     this.running = false
+    this.resetWait()
     this.freeze()
     this.boundary = -1
     if (!this.destroyed) void this.audio?.suspend().catch(this.interrupted)
@@ -379,6 +458,7 @@ export class Preview {
     this.destroyed = true
     document.removeEventListener('visibilitychange', this.visibility)
     this.pause()
+    this.resetWait()
     cancelAnimationFrame(this.frame)
     for (const input of this.inputs.values()) input.player.dispose()
     this.inputs.clear()
@@ -405,6 +485,40 @@ export class Preview {
     if (!this.frame && !this.destroyed) this.frame = requestAnimationFrame(this.update)
   }
 
+  private resetWait() {
+    window.clearTimeout(this.wakeup)
+    this.wakeup = this.waitingSince = 0
+    this.retrying = false
+  }
+
+  private recover(kind: 'preview-stall' | 'preview-error') {
+    this.host.fault(kind)
+    const stop = this.retrying
+    this.resetWait()
+    this.freeze()
+    for (const input of this.inputs.values()) input.player.dispose()
+    this.inputs.clear()
+    this.layers = []
+    this.boundary = -1
+    this.precise = true
+    if (stop) {
+      this.pause()
+      cancelAnimationFrame(this.frame)
+      this.frame = 0
+      this.host.notify(tr('previewRetry'))
+    } else {
+      this.retrying = true
+      this.redraw()
+    }
+  }
+
+  private stalled(now: number) {
+    this.waitingSince ||= now
+    if (now - this.waitingSince < 4000) return false
+    this.recover('preview-stall')
+    return true
+  }
+
   // The decoded media clock includes device startup and buffering latency.
   // Titles, stills and gaps have no media clock and use elapsed wall time.
   private elapsed(time: number, now: number) {
@@ -421,9 +535,23 @@ export class Preview {
 
   private update = (now: number) => {
     this.frame = 0
+    window.clearTimeout(this.wakeup)
+    this.wakeup = 0
+    try {
+      this.advance(now)
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error
+      this.recover('preview-error')
+    }
+  }
+
+  private advance(now: number) {
     let time = this.host.time()
     if (this.running && this.previous) {
-      time = Math.min(this.duration, this.elapsed(time, now))
+      const next = Math.min(this.duration, this.elapsed(time, now))
+      if (next > time) this.resetWait()
+      else if (this.stalled(now)) return
+      time = next
       this.host.tick(time)
       if (time >= this.duration) this.pause()
     }
@@ -435,9 +563,27 @@ export class Preview {
     for (const { player } of this.inputs.values()) {
       if (!player.ready(time, this.precise || !this.running)) ready = false
     }
-    // Resume from media events. No busy loop while paused, seeking or building a proxy.
-    if (!ready) return this.freeze()
+    if (!ready) {
+      this.freeze()
+      // A seek may never dispatch seeked/canplay. Recheck without polling at
+      // frame rate, but leave FFmpeg alone while it prepares a proxy or audio.
+      for (const { player } of this.inputs.values()) {
+        if (player.preparing) {
+          this.waitingSince = 0
+          return
+        }
+      }
+      if (!this.stalled(now)) this.wakeup = window.setTimeout(this.redraw, 500)
+      return
+    }
+    if (!this.running) this.resetWait()
     this.precise = false
+    for (const input of this.inputs.values()) {
+      if (!input.fades) continue
+      let level = input.volume
+      for (const { clip, volume } of input.fades) level += volume * (transitionLevel(clip, time) - 1)
+      input.player.gain(Math.max(0, level), this.audio, true)
+    }
     this.paint(time, now - this.previous)
     if (!this.running) return
     for (const { player } of this.inputs.values()) player.play(this.interrupted)
@@ -455,7 +601,7 @@ export class Preview {
     for (const layer of this.layers) {
       const { input } = layer
       const clip = this.draft?.id === layer.clip.id ? this.draft : layer.clip
-      if (input) input.player.draw(this.ctx, clip)
+      if (input) input.player.draw(this.ctx, clip, time)
       else drawTitle(this.ctx, clip)
     }
   }
@@ -489,11 +635,22 @@ export class Preview {
         const input = this.input(item.asset, item.clip, previous, item.asset.kind)
         this.layers.push({ clip: item.clip, input })
         if (item.asset.kind === 'video') this.moving = true
+        else this.planStill(item.clip, time)
       }
     }
     if (this.running) this.mix(active, previous)
     for (const input of previous.values()) input.player.dispose()
-    for (const input of this.inputs.values()) input.player.gain(input.volume, this.audio)
+    for (const input of this.inputs.values()) if (!input.fades) input.player.gain(input.volume, this.audio)
+  }
+
+  private planStill(clip: Clip, time: number) {
+    const entryEnd = clip.start + (clip.transitionIn?.seconds ?? 0)
+    const exitStart = end(clip) - (clip.transitionOut?.seconds ?? 0)
+    if (time < entryEnd) {
+      this.moving = true
+      this.boundary = Math.min(this.boundary, entryEnd)
+    } else if (time < exitStart) this.boundary = Math.min(this.boundary, exitStart)
+    else this.moving = true
   }
 
   private mix(active: Active[], previous: Map<string, Input>) {
@@ -519,6 +676,7 @@ export class Preview {
           )?.input
       const input = shared ?? this.input(asset, clip, previous, 'audio', extract ? clip.stream : undefined)
       input.volume += volume
+      if (clip.transitionIn || clip.transitionOut) (input.fades ??= []).push({ clip, volume })
     }
   }
 
@@ -538,7 +696,7 @@ export class Preview {
     previous: Map<string, Input>,
     kind: Asset['kind'],
     stream?: number,
-  ) {
+  ): Input {
     const proxy = kind === 'video' && this.incompatible.has(asset.id)
     // Concurrent layers may draw the same decoded frame with different transforms.
     const key = JSON.stringify([
@@ -564,7 +722,7 @@ export class Preview {
           this.host.notify(message || tr('previewError') + asset.name)
         }
         this.boundary = -1
-      })
+      }, stream !== undefined)
     }
     player.align(shift(clip))
     const input = { player, volume: 0 }

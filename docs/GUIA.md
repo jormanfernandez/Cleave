@@ -33,6 +33,19 @@ Cleave guarda la preferencia en `%LOCALAPPDATA%\Cleave\language.txt` solo al cam
 
 Para unir dos fragmentos deben ser contiguos en el material de origen y conservar los mismos ajustes. Para juntar grabaciones distintas, colocalas una junto a otra con el imán activado. El doble clic en el nombre de una pista permite renombrarla. La división entre la vista previa y la línea de tiempo es ajustable.
 
+## Revisión en pantalla completa
+
+Abrí **Pantalla completa** desde la esquina superior derecha de la vista previa. Pasá el mouse por la barra inferior para consultar el tiempo. Hacé clic o arrastrá para avanzar o retroceder. Al soltar se conserva el estado de reproducción o pausa. **Espacio** alterna entre ambos, **←** y **→** avanzan o retroceden un fotograma e **Inicio** y **Fin** van a los extremos. Presioná **Esc** para volver a editar en ese punto.
+
+## Transiciones
+
+Seleccioná un clip en la línea de tiempo y abrí **Clip → Transiciones**. Las diagonales marcan la duración de cada efecto en la pista.
+
+- Para terminar un video con un fundido de un segundo, elegí **Fundido** en **Salida** y escribí **1** en el campo de segundos. El clip deja ver la capa inferior o el fondo negro. **A blanco** lleva la imagen al blanco, **Deslizar** la mueve y **Barrido** la revela u oculta de izquierda a derecha.
+- Para aplicar un fundido a los dos lados de un corte, seleccioná el clip de la izquierda y pulsá **Fundir con el siguiente**. Para otro efecto, elegilo en **Salida** y pulsá **Aplicar salida al siguiente**. La duración indicada corresponde a cada lado. Los clips quedan separados y editables. Si hay un hueco, se conserva. Podés juntarlos primero con el imán.
+- **Incluir audio vinculado** aplica un fundido de volumen con la misma duración al cambiar el efecto. Desmarcalo antes del cambio para modificar solo la imagen. Para fundir solo el sonido, seleccioná el clip de audio en su pista.
+- Elegí **Ninguna** en el borde que quieras limpiar. **Ctrl + Z** deshace la última operación. Al acortar un clip, Cleave reduce los efectos si ya no caben. Al dividirlo, conserva la entrada al principio y la salida al final.
+
 ## Proyectos y archivos
 
 - Podés editar y exportar desde **Sin título** sin crear un archivo de proyecto. Elegí **Guardar** o **Ctrl + S** para darle un nombre y conservar el montaje y las notas. Después usá el mismo botón o atajo para guardar cada vez que quieras. Podés cambiar el nombre en la barra superior.
@@ -51,7 +64,7 @@ Abrí **Almacenamiento local** desde el ícono de disco y elegí **Limpiar cach�
 | Datos en `%LOCALAPPDATA%\Cleave` | Cuándo se eliminan |
 | --- | --- |
 | `preview-*` con miniaturas, video compatible y audio temporal | Al cerrar la sesión del motor o al limpiar. Hay un presupuesto de 1 GiB por sesión. Si hace falta espacio, salen primero los archivos que llevan más tiempo sin usarse. |
-| `fallos-v1.log` | Al limpiar, al superar 64 KiB o al detectar 14 días sin actividad durante el mantenimiento. Solo registra fallos no controlados con hora, versión y categoría. |
+| `fallos-v1.log` | Al limpiar, al superar 64 KiB o al detectar 14 días sin actividad durante el mantenimiento. Registra la hora, versión y categoría de los errores y bloqueos de vista previa, sin nombres de archivos ni contenido. |
 | `Proyectos` y `Medios` | La limpieza de caché los conserva. Al cerrar la edición, se quitan las copias temporales que nunca guardaste. |
 | `Ventana` | El perfil de Cleave lo administra Edge. El panel muestra su tamaño por separado. |
 

@@ -140,6 +140,7 @@ fn validate_clip(c: &Clip, kind: &str, a: Option<&Asset>) -> Result<()> {
     );
     ensure!(
         (0.0..=4.).contains(&c.gain)
+            && c.valid_transitions(kind)
             && (0.0..=1.).contains(&c.x)
             && (0.0..=1.).contains(&c.y)
             && (0.05..=10.).contains(&c.zoom)

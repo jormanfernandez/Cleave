@@ -18,6 +18,7 @@ import {
   NotebookPen,
   Plus,
   Maximize,
+  Minimize,
   FolderPlus,
   SkipBack,
   SkipForward,
@@ -49,6 +50,7 @@ import {
   Folder,
   Scissors,
   FilePlus2,
+  Blend,
 } from 'lucide'
 
 const icons = {
@@ -69,6 +71,7 @@ const icons = {
   NotebookPen,
   Plus,
   Maximize,
+  Minimize,
   FolderPlus,
   SkipBack,
   SkipForward,
@@ -100,6 +103,7 @@ const icons = {
   Folder,
   Scissors,
   FilePlus2,
+  Blend,
 }
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T

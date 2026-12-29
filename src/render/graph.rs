@@ -16,6 +16,7 @@ use std::{
 
 #[cfg(test)]
 mod tests;
+mod transitions;
 
 #[derive(PartialEq)]
 struct Input {
@@ -201,6 +202,7 @@ impl<'a> Graph<'a> {
             }
         };
         let base = video.is_some()
+            && !clip.has_transitions()
             && self.video.is_none()
             && first == 0
             && last == frames
@@ -234,10 +236,22 @@ impl<'a> Graph<'a> {
             self.video = Some(self.chain(filters));
         } else {
             let bg = self.background(plan, frames);
+            let mut motion = None;
+            if clip.has_transitions() {
+                if video.is_none() {
+                    filters.push_str(&format!(
+                        ",loop=loop=-1:size=1,trim=end_frame={}",
+                        last - first
+                    ));
+                }
+                motion = self.transitions(&mut filters, layer.x, clip, slice, plan, first);
+            }
             let fg = self.chain(filters);
+            let eval = if motion.is_some() { "frame" } else { "init" };
+            let x = motion.unwrap_or_else(|| layer.x.to_string());
             self.video = Some(self.chain(format!(
-                "{bg}{fg}overlay=x={}:y={}:eval=init:enable='gte(n,{first})*lt(n,{last})'",
-                layer.x, layer.y
+                "{bg}{fg}overlay=x='{x}':y={}:eval={eval}:enable='gte(n,{first})*lt(n,{last})'",
+                layer.y
             )));
         }
         Ok(())
@@ -263,11 +277,12 @@ impl<'a> Graph<'a> {
         let gain = track.gain * clip.gain;
         let delay = (slice.start * SAMPLE_RATE).round() as u64;
         let samples = (slice.duration * SAMPLE_RATE).round() as u64;
+        let fades = transitions::audio(clip, slice);
         let audio = self.chain(format!(
             "[{input}:a:{}]aresample=48000:async=1:first_pts=0,\
              aformat=sample_fmts=fltp:channel_layouts=stereo,\
              atrim=end_sample={samples},asetpts=N/SR/TB,\
-             volume={gain:.7},adelay={delay}S:all=1",
+             volume={gain:.7}{fades},adelay={delay}S:all=1",
             clip.stream
         ));
         self.audio.push(audio);

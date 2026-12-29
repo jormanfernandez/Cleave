@@ -355,6 +355,13 @@ export class Tracks {
       <i data-handle="in" title="${tr('trimIn')}"></i><i data-handle="out" title="${tr('trimOut')}"></i>`
     node.querySelector('b')!.textContent = label
     node.querySelector('small')!.textContent = stamp(c.duration, c.duration < 10 ? 2 : 0)
+    for (const edge of ['transitionIn', 'transitionOut'] as const) {
+      const effect = c[edge]
+      if (!effect) continue
+      const mark = el('tr-transition ' + edge, node)
+      mark.style.width = 100 * effect.seconds / c.duration + '%'
+      node.title += '\n' + tr(edge) + ' · ' + tr(effect.kind) + ' · ' + Number(effect.seconds.toFixed(3)) + ' s'
+    }
     if (c.asset) this.waves.register(c, node, !!lane.closest('.tr-audio'))
     node.onkeydown = (e) => {
       if (e.key === 'Enter') {

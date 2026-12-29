@@ -48,6 +48,71 @@ test('draft identity does not depend on the project name and never reuses state'
   assert.notEqual(T.project(p.name).id, p.id)
   assert.equal(T.draft().clips.length, 0)
 })
+test('paired transitions span different sources, keep gaps and fade only linked audio', () => {
+  const { p, c, a } = sample()
+  const b = { ...a, id: 'b' }
+  p.assets.push(b)
+  const right = T.insert(p, b, 10.25, c.track, false, 0.4)
+  const effect = { kind: 'slide', seconds: 1 }
+  T.setTransition(p, c, 'transitionOut', effect, true, true)
+  assert.equal(T.length(p), 10.65)
+  assert.equal(right.start, 10.25)
+  assert.equal(right.offset, 0)
+  assert.deepEqual(c.transitionOut, { ...effect, seconds: 0.4 })
+  assert.deepEqual(right.transitionIn, c.transitionOut)
+  for (const audio of T.linked(p, c).slice(1))
+    assert.deepEqual(audio.transitionOut, { kind: 'fade', seconds: 0.4 })
+  assert.equal(T.transitionLevel(right, 10.25), 0)
+  assert(Math.abs(T.transitionLevel(c, 9.8) - 0.5) < 1e-6)
+  assert.equal(T.transitionLevel(c, 10), 0)
+  T.setTransition(p, c, 'transitionOut', undefined, false, true)
+  assert.equal(c.transitionOut, undefined)
+  assert.equal(right.transitionIn, undefined)
+  assert.equal(p.clips[1].transitionOut.kind, 'fade')
+  T.setTransition(p, p.clips[1], 'transitionOut', undefined)
+  assert.equal(p.clips[1].transitionOut, undefined)
+  assert.equal(p.clips[2].transitionOut.kind, 'fade')
+  T.validate(p)
+})
+test('locked audio prevents partial changes and invalid settings are rejected', () => {
+  const { p, c } = sample()
+  const right = T.split(p, c, 5)
+  T.track(p, p.clips.at(-1)).locked = true
+  const before = structuredClone(p)
+  const effect = { kind: 'wipe', seconds: 0.5 }
+  assert.throws(() => T.setTransition(p, c, 'transitionOut', effect, true, true))
+  assert.deepEqual(p, before)
+  T.setTransition(p, c, 'transitionOut', effect, false, true)
+  assert.equal(right.transitionIn.kind, 'wipe')
+  assert.equal(p.clips[1].transitionOut, undefined)
+  for (const seconds of [NaN, 0, -2]) assert.throws(() =>
+    T.setTransition(p, c, 'transitionOut', { kind: 'fade', seconds }))
+  p.clips[1].transitionIn = effect
+  assert.throws(() => T.validate(p))
+  delete p.clips[1].transitionIn
+  c.transitionIn = { ...effect, seconds: 5 }
+  assert.throws(() => T.validate(p))
+})
+test('only outer edges survive split and join, shorter trims scale both effects', () => {
+  const { p, c } = sample()
+  const entry = { kind: 'white', seconds: 1 }
+  const exit = { kind: 'fade', seconds: 2 }
+  T.setTransition(p, c, 'transitionIn', entry, true)
+  T.setTransition(p, c, 'transitionOut', exit, true)
+  const right = T.split(p, c, 5)
+  assert.equal(right.transitionIn, undefined)
+  assert.equal(c.transitionOut, undefined)
+  T.setTransition(p, c, 'transitionOut', exit)
+  assert.throws(() => T.join(p, c, false), /transición/)
+  T.setTransition(p, c, 'transitionOut', undefined)
+  T.join(p, c, false)
+  assert.deepEqual(c.transitionIn, entry)
+  assert.deepEqual(c.transitionOut, exit)
+  T.changeTime(p, c, -8.5, 'out')
+  assert.equal(c.transitionIn.seconds, 0.5)
+  assert.equal(c.transitionOut.seconds, 1)
+  T.validate(p)
+})
 test('splitting and rejoining a title keeps its agent key on the original clip only', () => {
   const p = T.project('Demo')
   const left = T.insert(p, null, 0)

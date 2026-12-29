@@ -48,6 +48,12 @@ fn only_intact_balanced_video_bypasses_encoding() {
     req.project.clips[0].blur = 1.;
     assert!(!plan.can_copy(&req));
     req.project.clips[0].blur = 0.;
+    req.project.clips[0].transition_in = Some(crate::model::Transition {
+        kind: crate::model::Effect::Fade,
+        seconds: 1.,
+    });
+    assert!(!plan.can_copy(&req));
+    req.project.clips[0].transition_in = None;
     req.preset.mode = "small".into();
     assert!(!plan.can_copy(&req));
 }
@@ -69,6 +75,12 @@ fn direct_rendering_requires_compatible_source_and_preserves_quality_mode() {
     assert!(direct(&req).is_none());
     req.project.assets[0].direct_compatible = true;
     assert_eq!(direct(&req).unwrap(), "setsar=1");
+    req.project.clips[0].transition_out = Some(crate::model::Transition {
+        kind: crate::model::Effect::Slide,
+        seconds: 1.,
+    });
+    assert!(direct(&req).is_none());
+    req.project.clips[0].transition_out = None;
     req.preset.resolution = 1080;
     assert!(direct(&req).unwrap().contains("vpp_amf"));
     req.preset.mode = "quality".into();

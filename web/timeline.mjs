@@ -5,6 +5,8 @@ import { tr } from './i18n.mjs'
 /** @typedef {import('./types').Asset} Asset */
 /** @typedef {import('./types').Kind} Kind */
 /** @typedef {import('./types').Track} Track */
+/** @typedef {import('./types').Transition} Transition */
+/** @typedef {'transitionIn'|'transitionOut'} Edge */
 
 export function uid() {
   if (crypto.randomUUID) return crypto.randomUUID().replaceAll('-', '')
@@ -176,6 +178,83 @@ export const linked = (p, c) => (c.group ? p.clips.filter((v) => v.group === c.g
 export function unlocked(p, list) {
   if (list.some((c) => track(p, c).locked)) throw Error(tr('unlockFirst'))
 }
+/** @param {Project} p @param {Clip} c */
+export function nextClip(p, c) {
+  let next
+  for (const other of p.clips) {
+    if (other.track !== c.track || other.start <= c.start) continue
+    if (!next || other.start < next.start) next = other
+  }
+  return next
+}
+/** @param {Clip} c @param {Edge} edge */
+export function transitionRoom(c, edge) {
+  const other = edge === 'transitionIn' ? c.transitionOut : c.transitionIn
+  return Math.max(0, c.duration - (other?.seconds ?? 0))
+}
+/** @param {Clip} c @param {number} time */
+export function transitionLevel(c, time) {
+  if (c.transitionIn && time < c.start + c.transitionIn.seconds)
+    return clamp((time - c.start) / c.transitionIn.seconds, 0, 1)
+  if (c.transitionOut) return clamp((end(c) - time) / c.transitionOut.seconds, 0, 1)
+  return 1
+}
+/** @param {Clip} c @param {Kind} kind */
+function validateTransitions(c, kind) {
+  for (const effect of [c.transitionIn, c.transitionOut]) {
+    if (effect === undefined) continue
+    if (!effect || !Number.isFinite(effect.seconds) || effect.seconds <= 0 || kind === 'text' ||
+      (effect.kind !== 'fade' && (kind !== 'video' || !['white', 'slide', 'wipe'].includes(effect.kind))))
+      throw Error(tr('transitionError'))
+  }
+  if ((c.transitionIn?.seconds ?? 0) + (c.transitionOut?.seconds ?? 0) > c.duration + 1e-7)
+    throw Error(tr('transitionError'))
+}
+/** @param {Clip} c */
+function fitTransitions(c) {
+  const total = (c.transitionIn?.seconds ?? 0) + (c.transitionOut?.seconds ?? 0)
+  if (total <= c.duration || c.duration <= 0) return
+  for (const edge of /** @type {const} */ (['transitionIn', 'transitionOut'])) {
+    const effect = c[edge]
+    if (effect) c[edge] = { ...effect, seconds: effect.seconds * c.duration / total }
+  }
+}
+/**
+ * A paired transition edits the two edges independently, preserving gaps, source times and titles.
+ * @param {Project} p @param {Clip} c @param {Edge} edge @param {Transition|undefined} effect
+ * @param {boolean} [sound] @param {boolean} [pair]
+ */
+export function setTransition(p, c, edge, effect, sound = false, pair = false) {
+  /** @type {{clip: Clip, edge: Edge}[]} */
+  const changes = []
+  /** @param {Clip} clip @param {Edge} side */
+  function add(clip, side) {
+    changes.push({ clip, edge: side })
+    if (sound && track(p, clip).kind === 'video') {
+      for (const other of linked(p, clip))
+        if (track(p, other).kind === 'audio') changes.push({ clip: other, edge: side })
+    }
+  }
+  add(c, edge)
+  if (pair) {
+    const next = nextClip(p, c)
+    if (!next || edge !== 'transitionOut') throw Error(tr('transitionError'))
+    add(next, 'transitionIn')
+  }
+  unlocked(p, changes.map(v => v.clip))
+  const seconds = Math.min(effect?.seconds ?? 0, ...changes.map(v => transitionRoom(v.clip, v.edge)))
+  const updates = changes.map(({ clip, edge }) => {
+    const kind = track(p, clip).kind
+    /** @type {Transition|undefined} */
+    const value = effect && { kind: kind === 'audio' ? 'fade' : effect.kind, seconds }
+    validateTransitions({ ...clip, [edge]: value }, kind)
+    return { clip, edge, value }
+  })
+  for (const { clip, edge, value } of updates) {
+    if (value) clip[edge] = value
+    else delete clip[edge]
+  }
+}
 /** @param {number[]} crop */
 function validateCrop(crop) {
   if (
@@ -216,6 +295,7 @@ export function validate(p) {
       if ([c.stretchX ?? 1, c.stretchY ?? 1].some((v) => !Number.isFinite(v) || v < 0.001 || v > 100))
         throw Error(tr('invalidSize'))
       validateCrop(c.crop)
+      validateTransitions(c, t.kind)
       cursor = end(c)
     }
   }
@@ -368,6 +448,10 @@ export function split(p, c, time, single = false) {
       duration: v.duration - delta,
     }
     v.duration = delta
+    delete v.transitionOut
+    delete right.transitionIn
+    fitTransitions(v)
+    fitTransitions(right)
     delete right.agentKey
     p.clips.push(right)
     if (v === c) result = right
@@ -378,9 +462,7 @@ export function split(p, c, time, single = false) {
 export function join(p, c, closeGap) {
   const list = linked(p, c)
   const pairs = list.map((v) => {
-    const right = p.clips
-      .filter((o) => o.track === v.track && o.start > v.start)
-      .sort((a, b) => a.start - b.start)[0]
+    const right = nextClip(p, v)
     if (
       !right ||
       right.asset !== v.asset ||
@@ -389,8 +471,9 @@ export function join(p, c, closeGap) {
     )
       throw Error(tr('selectLeft'))
     if (!closeGap && Math.abs(end(v) - right.start) > 1e-5) throw Error(tr('gap'))
-    const { id, group, start, offset, duration, agentKey, ...style } = v
-    const { id: i, group: g, start: s, offset: o, duration: d, agentKey: key, ...other } = right
+    if (v.transitionOut || right.transitionIn) throw Error(tr('innerTransition'))
+    const { id, group, start, offset, duration, agentKey, transitionIn, ...style } = v
+    const { id: i, group: g, start: s, offset: o, duration: d, agentKey: key, transitionOut, ...other } = right
     if (JSON.stringify(style) !== JSON.stringify(other))
       throw Error(tr('differentSettings'))
     return { v, right }
@@ -402,6 +485,7 @@ export function join(p, c, closeGap) {
     throw Error(tr('unlinkFirst'))
   for (const { v, right } of pairs) {
     v.duration += right.duration
+    if (right.transitionOut) v.transitionOut = right.transitionOut
     p.clips.splice(p.clips.indexOf(right), 1)
   }
 }
@@ -421,6 +505,7 @@ export function changeTime(p, c, delta, mode) {
       v.duration -= delta
     }
     if (mode === 'out') v.duration += delta
+    fitTransitions(v)
   }
 }
 /** @typedef {'move'|'in'|'out'} EditMode */

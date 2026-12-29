@@ -270,6 +270,7 @@ export function bindQuickMenu(host: QuickHost) {
     const library = node.closest<HTMLElement>('#media')
     if (!lane && !stage.contains(node) && !library) return
     e.preventDefault()
+    if (document.fullscreenElement) return
     if (library) host.pause()
     const card = node.closest<HTMLElement>('.asset')
     const clipNode = node.closest<HTMLElement>('.tr-clip[data-clip]')

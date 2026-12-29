@@ -25,6 +25,10 @@ Abre `Cleave.exe` con la carpeta `bin` al lado. Cada sesión empieza en **Sin t�
 
 Con clic derecho en **Medios** puedes localizar el primer clip que usa un archivo, mostrarlo en el Explorador o quitarlo del montaje. El original queda en el disco.
 
+En **Pantalla completa**, haz clic o arrastra la barra inferior para cambiar de posición. Si el video estaba en marcha, sigue reproduciéndose al soltar. Pulsa **Esc** para volver al editor.
+
+En **Clip → Transiciones** puedes ajustar la entrada y la salida, elegir si se incluye el audio vinculado o aplicar un efecto a ambos lados de un corte. [Cómo usar las transiciones](docs/GUIA.md#transiciones).
+
 | Recorte vertical | Títulos en la vista previa | Exportación |
 | :---: | :---: | :---: |
 | [![Recorte a 9:16](docs/images/encuadre.png)](docs/images/encuadre.png) | [![Edición de un título sobre el video](docs/images/titulos.png)](docs/images/titulos.png) | [![Exportación vertical de 720 × 1280 a 60 fps con AV1](docs/images/exportar.png)](docs/images/exportar.png) |

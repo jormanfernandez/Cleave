@@ -54,7 +54,7 @@ async function fromExplorer(files: File[]): Promise<Batch> {
 
 export function onFileDrop(handler: (get: () => Promise<Batch>) => void) {
   const overlay = $('fileDrop')
-  const blocked = () => dialog.open || $<HTMLButtonElement>('import').disabled
+  const blocked = () => !!document.fullscreenElement || dialog.open || $<HTMLButtonElement>('import').disabled
   const hide = () => { overlay.hidden = true }
   const over = (e: DragEvent) => {
     if (!e.dataTransfer?.types.includes('Files')) return
@@ -85,6 +85,7 @@ export function onFileDrop(handler: (get: () => Promise<Batch>) => void) {
 
 export function onPaste(handler: (get: () => Promise<Batch>) => void) {
   document.addEventListener('paste', (e) => {
+    if (document.fullscreenElement) return
     const el = e.target as HTMLElement
     if (
       el.closest(

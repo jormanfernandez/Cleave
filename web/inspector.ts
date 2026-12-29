@@ -2,6 +2,7 @@ import { tr } from './i18n.mjs'
 import type { Project, Clip, Asset } from './types'
 import { pictureRect, dimensionsOf } from './geometry'
 import * as T from './timeline.mjs'
+import { TransitionPanel } from './transitionPanel'
 import { $, input, html, clock, seconds, icon, formats, notify, videoRate, bytes } from './common'
 
 interface Host {
@@ -65,6 +66,7 @@ function title(c: Clip) {
 }
 
 export class Inspector {
+  private transitions = new TransitionPanel()
   private tab = 'project'
   private root = $('settings')
   private last = ''
@@ -156,6 +158,7 @@ export class Inspector {
       <small>${html(T.trackName(t))}${t.locked ? tr('locked') : ''}</small></div>
       <fieldset ${t.locked ? 'disabled' : ''}>
       ${t.kind === 'text' ? title(c) : ''}
+      ${t.kind !== 'text' ? this.transitions.markup(p, c) : ''}
       ${t.kind === 'audio' ? `<section><h3>${icon('Volume2')} ${tr('clipVolume')}</h3>${slider('gain', tr('gain'), c.gain * 100, 0, 200)}<small>${html(a?.audio[c.stream]?.label)} · ${html(a?.audio[c.stream]?.codec.toUpperCase())}</small></section>` : geometry(c, a, p)}
       ${timing(c, !!a && a.kind !== 'image')}
       ${t.kind === 'video' ? video(c) : ''}</fieldset>`
@@ -175,6 +178,7 @@ export class Inspector {
         })
     }
     if (c.group) $('unlink').onclick = () => this.host.action('unlink')
+    if (t.kind !== 'text') this.transitions.bind(c, this.host.edit)
     if (t.kind === 'audio') {
       this.adjust(
         'gain',

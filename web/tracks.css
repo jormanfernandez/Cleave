@@ -446,6 +446,20 @@
 .tracks .tr-clip:hover {
   border-color: var(--tr-ink);
 }
+.tracks .tr-transition {
+  position: absolute;
+  inset-block: 1px;
+  left: 0;
+  min-width: 5px;
+  max-width: 100%;
+  background: linear-gradient(to bottom right, #100f0e6b 49%, var(--tr-ink) 50%, transparent 52%);
+  pointer-events: none;
+}
+.tracks .transitionOut {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+}
 .tracks .tr-clip:is(:focus-visible, .tr-selected) {
   border-color: var(--ivory);
   z-index: 2;
@@ -463,6 +477,7 @@
 }
 .tracks .tr-caption {
   position: sticky;
+  z-index: 1;
   left: var(--tr-left);
   display: flex;
   align-items: center;
